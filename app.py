@@ -939,7 +939,20 @@ class Window(QMainWindow):
             result=f.result()
             if self.update_phase=='check':
                 if not result: QMessageBox.information(self,'Updates','You are on the latest stable version.'); return
-                if QMessageBox.question(self,'Update available',f'Install {result[0]} from {self.cfg["repository"]}? The app will restart. Only continue if you trust this publisher.')!=QMessageBox.Yes: return
+                prompt=QMessageBox(self)
+                prompt.setWindowTitle('Update available')
+                prompt.setIcon(QMessageBox.Icon.Information)
+                prompt.setTextFormat(Qt.TextFormat.PlainText)
+                prompt.setText(f'MotionPing {result[0]} is now available.')
+                details=f'Installed version: v{VERSION}\nLatest version: {result[0]}\n\nYour camera configurations, preferences and saved captures will be preserved. MotionPing will restart automatically after installation.'
+                if self.cfg['repository'].casefold()!=DEFAULT_REPOSITORY.casefold():
+                    details+=f'\n\nCustom update source: {self.cfg["repository"]}. Only install updates from a source you trust.'
+                prompt.setInformativeText(details)
+                install=prompt.addButton('Install update',QMessageBox.ButtonRole.AcceptRole)
+                later=prompt.addButton('Later',QMessageBox.ButtonRole.RejectRole)
+                prompt.setDefaultButton(later); prompt.setEscapeButton(later)
+                prompt.exec()
+                if prompt.clickedButton()!=install: return
                 self.tray_update.setEnabled(False); self.updatebtn.setEnabled(False); self.updatebtn.setToolTip('Downloading…'); self.updatebtn.setAccessibleName('Downloading…'); self.update_phase='download'; self.update_future=self.updates.prepare(result)
             else:
                 if getattr(sys,'frozen',False):

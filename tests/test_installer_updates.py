@@ -8,7 +8,7 @@ class InstallerUpdates(unittest.TestCase):
         digest='sha256:'+'0'*64
         url='https://github.com/jimhatesyou/MotionPing/releases/download/v1.0.1/'
         release={'tag_name':'v1.0.1','assets':[{'name':name,'digest':digest,'browser_download_url':url+name} for name in ('MotionPing.zip','MotionPing_Setup_v1.0.1.exe')]}
-        with patch.object(updates,'fetch',return_value=json.dumps(release).encode()):
+        with patch.object(updates,'VERSION','1.0.0'), patch.object(updates,'fetch',return_value=json.dumps(release).encode()):
             with patch.object(sys,'frozen',False,create=True): self.assertTrue(updates.check('jimhatesyou/MotionPing')[1].endswith('MotionPing.zip'))
             with patch.object(sys,'frozen',True,create=True): self.assertTrue(updates.check('jimhatesyou/MotionPing')[1].endswith('MotionPing_Setup_v1.0.1.exe'))
     def test_installer_checksum_and_header(self):
