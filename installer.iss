@@ -1,0 +1,65 @@
+#ifndef AppVersion
+  #define AppVersion "1.0.0"
+#endif
+[Setup]
+AppId={{CAAC4902-6F23-4F9F-9836-A90AC45BFA76}
+AppName=MotionPing
+AppVersion={#AppVersion}
+AppPublisher=JIMHUB STUDIOS
+AppPublisherURL=https://github.com/jimhatesyou/MotionPing
+AppSupportURL=https://github.com/jimhatesyou/MotionPing/issues
+AppUpdatesURL=https://github.com/jimhatesyou/MotionPing/releases
+DefaultDirName={localappdata}\Programs\MotionPing
+DefaultGroupName=MotionPing
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+OutputDir=dist
+OutputBaseFilename=MotionPing_Setup_v{#AppVersion}
+SetupIconFile=MotionPing.ico
+UninstallDisplayIcon={app}\MotionPing.exe
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=yes
+RestartApplications=no
+DisableStartupPrompt=yes
+[Tasks]
+Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
+[Files]
+Source: "dist\MotionPing\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+[Icons]
+Name: "{autoprograms}\MotionPing"; Filename: "{app}\MotionPing.exe"
+Name: "{autodesktop}\MotionPing"; Filename: "{app}\MotionPing.exe"; Tasks: desktopicon
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "MotionPing"; Flags: uninsdeletevalue
+[Run]
+Filename: "{app}\MotionPing.exe"; Description: "Launch MotionPing"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\MotionPing.exe"; Flags: nowait skipifnotsilent; Check: IsUpdate
+[Code]
+function OpenProcess(dwDesiredAccess: LongWord; bInheritHandle: Boolean; dwProcessId: LongWord): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(hHandle: THandle; dwMilliseconds: LongWord): LongWord;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+function IsUpdate(): Boolean;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:MOTIONPINGUPDATEPID|0}'), 0) > 0;
+end;
+function InitializeSetup(): Boolean;
+var Pid: Integer; H: THandle; Status: LongWord;
+begin
+  Result := True;
+  Pid := StrToIntDef(ExpandConstant('{param:MOTIONPINGUPDATEPID|0}'), 0);
+  if Pid > 0 then begin
+    H := OpenProcess($00100000, False, Pid);
+    if H <> 0 then begin
+      Status := WaitForSingleObject(H, 120000);
+      CloseHandle(H);
+      Result := Status = 0;
+      if not Result then Log('MotionPing did not exit; installation cancelled.');
+    end;
+  end;
+end;
