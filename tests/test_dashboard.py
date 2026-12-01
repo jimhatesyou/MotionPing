@@ -19,8 +19,24 @@ class Dashboard(unittest.TestCase):
         r=p.image_rect(); self.assertEqual((r.width(),r.height()),(225,300)); self.assertEqual((p.width(),p.height()),(225,300))
         p.points=[[.1,.1],[.9,.1],[.9,.9],[.1,.9]]; p.grab()
         p.set_frame(None); self.assertEqual((p.width(),p.height()),(225,300))
-        p.set_frame(np.zeros((1080,1920,3),np.uint8)); self.assertEqual((p.width(),p.height()),(400,225))
-        p.set_frame(np.zeros((640,640,3),np.uint8)); self.assertEqual((p.width(),p.height()),(300,300))
+        p.set_frame(np.zeros((1080,1920,3),np.uint8)); self.assertEqual((p.width(),p.height()),(225,127))
+        r=p.image_rect(); self.assertEqual(r.width(),225); self.assertLessEqual(abs(r.height()-126.5625),1)
+        p.set_frame(None); self.assertEqual((p.width(),p.height()),(225,127))
+        p.set_frame(np.zeros((640,640,3),np.uint8)); self.assertEqual((p.width(),p.height()),(225,225))
+        p.set_frame(np.zeros((1920,1080,3),np.uint8)); self.assertEqual((p.width(),p.height()),(225,400))
+    def test_default_window_size(self):
+        self.assertEqual(app.initial_window_size(1920,1080),(1000,660))
+        self.assertEqual(app.initial_window_size(800,600),(784,552))
+    def test_card_width_is_orientation_independent(self):
+        import numpy as np
+        win=SimpleNamespace(cfg={'dashboard_zones':True})
+        cam=SimpleNamespace(c={'name':'Test','zone':[]},status='Monitoring',count=0,last_alert='',active=False,frame=None,demo=False,connection_stats=app.ConnectionStats())
+        cam.points=lambda:[]
+        card=app.CameraCard(win,cam)
+        cam.frame=np.zeros((400,300,3),np.uint8); card.refresh(); width=card.width(); portrait=card.sizeHint().height()
+        cam.frame=np.zeros((1080,1920,3),np.uint8); card.refresh()
+        self.assertEqual(card.width(),width)
+        self.assertLess(card.sizeHint().height(),portrait)
     def test_compact_rows(self):
         self.assertEqual(app.dashboard_rows([260,260,424],800),((0,1),(2,)))
         self.assertEqual(app.dashboard_rows([260,260,424],1000),((0,1,2),))

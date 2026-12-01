@@ -630,10 +630,18 @@ class CameraPage(QWidget):
         self.capture_status.setText(self.cam.capture.status); self.refresh_ai_status(); self.status.setText(self.cam.status); self.metric.setText(f'{self.cam.score:.1f}% changed'); self.event.setText(f'Last alert: {self.cam.last_alert}\nSession alerts: {self.cam.count}'); self.preview.active=self.cam.active
         if self.cam.frame is not self.last_frame: self.preview.set_frame(self.cam.frame); self.last_frame=self.cam.frame
 
+DEFAULT_WINDOW_SIZE=(1000,660)
+DASHBOARD_PREVIEW_WIDTH=225
+DASHBOARD_CARD_MIN_WIDTH=260
+
 def dashboard_preview_size(width,height):
-    # Bound both axes, rather than forcing every stream into a wide, shallow tile.
-    scale=min(400/max(1,width),300/max(1,height))
-    return max(1,round(width*scale)),max(1,round(height*scale))
+    # Fixed preview width; height follows the native aspect ratio.
+    return DASHBOARD_PREVIEW_WIDTH,max(1,round(DASHBOARD_PREVIEW_WIDTH*max(1,height)/max(1,width)))
+
+def initial_window_size(available_width,available_height):
+    # Leave room for the native window frame and title bar on small displays.
+    return (min(DEFAULT_WINDOW_SIZE[0],max(1,available_width-16)),
+            min(DEFAULT_WINDOW_SIZE[1],max(1,available_height-48)))
 
 def dashboard_rows(widths,available,spacing=12):
     rows=[]; row=[]; used=0
@@ -695,7 +703,7 @@ class CameraCard(QFrame):
         super().mouseReleaseEvent(event)
     def sync_size(self):
         # Keep room for the three live statistics on narrow portrait feeds.
-        self.setFixedWidth(max(260,self.image.width()+24,self.layout().minimumSize().width()+4))
+        self.setFixedWidth(max(DASHBOARD_CARD_MIN_WIDTH,self.image.width()+24,self.layout().minimumSize().width()+4))
     def refresh_stats(self):
         cs=self.cam.connection_stats; now=time.monotonic()
         stable=f'{cs.stability:.1f}%' if cs.stability is not None else '—'
@@ -773,7 +781,7 @@ class SystemStatus(QWidget):
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle(f'MotionPing  |  v{VERSION}'); self.resize(1250,800); self.setMinimumSize(900,650); self.setWindowIcon(icon()); self.cfg=load(); self.paused=False; self.quitting=False; self.cards=[]; self.pages={}; self.active_page=None; self.started=time.monotonic(); self.last_interaction=self.started; self.fade=None; self.height_animation=None; self.sidebar_target=None
+        super().__init__(); self.setWindowTitle(f'MotionPing  |  v{VERSION}'); self.setMinimumSize(900,650); self.resize(*DEFAULT_WINDOW_SIZE); self.setWindowIcon(icon()); self.cfg=load(); self.paused=False; self.quitting=False; self.cards=[]; self.pages={}; self.active_page=None; self.started=time.monotonic(); self.last_interaction=self.started; self.fade=None; self.height_animation=None; self.sidebar_target=None
         self.capture_writer=CaptureWriter(); self.alerts=Alerts(self); self.smart=SmartService(DATA/'models'); self.updates=UpdateClient(); self.update_future=None; self.update_phase=''; self.cameras=[Camera(self,c) for c in self.cfg['cameras']]
         root=BackgroundWidget(); self.setCentralWidget(root); l=QVBoxLayout(root); l.setContentsMargins(22,18,22,18); l.setSpacing(12)
         h=QHBoxLayout(); brand_icon=QLabel(); brand_icon.setPixmap(icon().pixmap(40,40)); brand_icon.setFixedSize(40,40); h.addWidget(brand_icon,0,Qt.AlignVCenter)
@@ -793,6 +801,10 @@ class Window(QMainWindow):
         self.tray=QSystemTrayIcon(icon(tray=True),self); self.tray.setToolTip('MotionPing'); menu=QMenu(self); menu.setMinimumWidth(255); menu.addAction('Open MotionPing',self.restore); self.tray_pause=menu.addAction('Pause all',self.toggle_pause); menu.addSeparator(); self.tray_start=menu.addAction('Start with Windows'); self.tray_start.setCheckable(True); self.tray_start.setChecked(self.cfg['autostart']); self.tray_start.triggered.connect(self.toggle_tray_startup); self.tray_update=menu.addAction('Check for updates',self.tray_update_check); menu.addSeparator(); menu.addAction('Exit',self.quit); self.tray.setContextMenu(menu); self.tray.activated.connect(lambda reason:self.restore() if reason==QSystemTrayIcon.DoubleClick else None); self.tray.show()
         self.rebuild(); self.timer=QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(70); self.last_cards=0
         self.save()
+        screen=self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            available=screen.availableGeometry(); width,height=initial_window_size(available.width(),available.height())
+            self.setMinimumSize(min(900,width),min(650,height)); self.resize(width,height)
         if self.cfg['autostart']:
             try: self.set_startup(True)
             except Exception: self.notice('Could not register Windows startup; check Settings.')
