@@ -8,7 +8,7 @@ MotionPing is a Windows application that turns RTSP/RTSPS camera streams, includ
 
 ## Features
 
-- Multiple live cameras with independent detection zones and alerts.
+- Multiple live cameras with independent detection zones, alerts and drag-and-drop ordering.
 - AI-powered vehicle and person detection with object tracking and false-positive reduction.
 - Automatic detection presets with optional manual adjustments.
 - Custom alert sounds and optional media pause/resume.

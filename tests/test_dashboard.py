@@ -38,9 +38,41 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(card.width(),width)
         self.assertLess(card.sizeHint().height(),portrait)
     def test_compact_rows(self):
-        self.assertEqual(app.dashboard_rows([260,260,424],800),((0,1),(2,)))
-        self.assertEqual(app.dashboard_rows([260,260,424],1000),((0,1,2),))
-        self.assertEqual(app.dashboard_rows([424,424],800),((0,),(1,)))
+        self.assertEqual(app.dashboard_rows([260]*5,800),((0,1),(2,3),(4,)))
+        self.assertEqual(app.dashboard_rows([260]*3,1800),((0,1),(2,)))
+        self.assertEqual(app.dashboard_rows([260]*3,531),((0,),(1,),(2,)))
+        self.assertEqual(app.dashboard_rows([260]*3,532),((0,1),(2,)))
+        self.assertEqual(app.dashboard_rows([],800),())
+    def test_move_slots(self):
+        self.assertEqual(app.move_slot(['A','B','C','D'],0,3),['B','C','D','A'])
+        self.assertEqual(app.move_slot(['A','B','C','D'],3,0),['D','A','B','C'])
+        self.assertEqual(app.move_slot(['A','B'],1,1),['A','B'])
+        self.assertEqual(app.move_slot(['A','B'],-1,0),['A','B'])
+    def test_move_camera_saves_without_rebuilding(self):
+        from unittest.mock import Mock
+        cams=[SimpleNamespace(c={'id':str(i)}) for i in range(4)]
+        cards=[object() for _ in cams]
+        saved=[]
+        win=SimpleNamespace(cameras=cams[:],cards=cards[:],cfg={},row_signature=(),
+                            reflow_dashboard=Mock(),system_status=Mock(),select_cards=Mock())
+        win.save=lambda:saved.append([c.c['id'] for c in win.cameras])
+        self.assertTrue(app.Window.move_camera(win,cams[3],cams[0]))
+        self.assertEqual(win.cameras,[cams[3],cams[0],cams[1],cams[2]])
+        self.assertEqual(win.cards,[cards[3],cards[0],cards[1],cards[2]])
+        self.assertEqual(saved,[['3','0','1','2']])
+        win.reflow_dashboard.assert_called_once()
+        self.assertFalse(app.Window.move_camera(win,cams[0],cams[0]))
+    def test_drop_targets_only_accept_same_dashboard(self):
+        from unittest.mock import Mock
+        win=SimpleNamespace(cfg={'dashboard_zones':True},cards=[])
+        cam=lambda i:SimpleNamespace(c={'name':'Test','id':str(i),'zone':[]},status='Monitoring')
+        a=app.CameraCard(win,cam(0)); b=app.CameraCard(win,cam(1)); win.cards=[a,b]
+        mime=app.QMimeData(); mime.setData(app.CAMERA_DRAG_MIME,b'0')
+        event=Mock(); event.source.return_value=a; event.mimeData.return_value=mime
+        self.assertTrue(b.valid_drop(event)); self.assertFalse(a.valid_drop(event))
+        win.move_camera=Mock(return_value=True); b.dragEnterEvent(event)
+        self.assertTrue(b.property('dropTarget')); b.dropEvent(event)
+        self.assertFalse(b.property('dropTarget')); win.move_camera.assert_called_once_with(a.cam,b.cam)
     def test_overlay_setting(self):
         win=SimpleNamespace(cfg={'dashboard_zones':True}); cam=SimpleNamespace(c={'name':'Test','zone':[[0,0],[1,0],[1,1]]},status='Monitoring',count=0,last_alert='',active=False,frame=None,demo=False,connection_stats=app.ConnectionStats())
         cam.points=lambda:cam.c['zone']; card=app.CameraCard(win,cam); card.refresh(); self.assertEqual(card.image.points,cam.c['zone']); win.cfg['dashboard_zones']=False; card.refresh(); self.assertEqual(card.image.points,[])

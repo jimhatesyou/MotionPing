@@ -4,8 +4,8 @@ from collections import deque
 from urllib.parse import urlsplit
 import cv2
 import numpy as np
-from PySide6.QtCore import Qt,QTimer,QUrl,QPointF,QRectF,Signal,QLockFile,QSize,QByteArray,QEvent,QPropertyAnimation,QVariantAnimation,QEasingCurve
-from PySide6.QtGui import QImage,QPixmap,QPainter,QColor,QPen,QPolygonF,QIcon
+from PySide6.QtCore import Qt,QTimer,QUrl,QPointF,QRectF,Signal,QLockFile,QSize,QByteArray,QEvent,QPropertyAnimation,QVariantAnimation,QEasingCurve,QMimeData
+from PySide6.QtGui import QImage,QPixmap,QPainter,QColor,QPen,QPolygonF,QIcon,QDrag,QCursor
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QFrame,QSlider,QCheckBox,QDoubleSpinBox,QSpinBox,QAbstractSpinBox,QLineEdit,QDialog,QFormLayout,QFileDialog,QMessageBox,QSystemTrayIcon,QMenu,QSizePolicy,QStackedWidget,QScrollArea,QRadioButton,QButtonGroup,QGraphicsOpacityEffect,QStyle,QStyleOptionSlider)
 from PySide6.QtMultimedia import QMediaPlayer,QAudioOutput
 from PySide6.QtSvg import QSvgRenderer
@@ -174,7 +174,7 @@ class Preview(QWidget):
                 p.setBrush(Qt.NoBrush); p.drawEllipse(point,9,9)
         p.end()
 
-STYLE='''QWidget {background:transparent;color:#e0e7ee;font-family:"Segoe UI";font-size:13px;} QMainWindow{background:#101820;} QLabel#heading{font-size:25px;font-weight:650;} QLabel#section{font-size:17px;font-weight:600;} QLabel#muted{color:#96a7b6;font-size:12px;} QLabel#metric{font-size:24px;font-weight:650;color:#5ce0b6;} QFrame#panel{background:rgba(24,35,45,210);border:1px solid #2c3b48;border-radius:12px;} QFrame#panel QLabel,QFrame#panel QCheckBox {background:transparent;} QFrame#panel[selected="true"]{border:1px solid #5ce0b6;} QFrame#sidebar{background:rgba(24,35,45,224);border:1px solid #40535f;border-radius:12px;} QFrame#statusCard{background:rgba(10,17,23,125);border:1px solid #354655;border-radius:8px;} QScrollArea,QStackedWidget{background:transparent;border:0;} QPushButton {background:#253340;border:1px solid #354655;border-radius:6px;padding:8px 12px;} QPushButton:hover{background:#344858;} QPushButton#toolbarButton{padding:0;border-radius:8px;} QPushButton#toolbarButton:hover{border-color:#5ce0b6;background:#304450;} QPushButton#toolbarButton:pressed{background:#426658;} QPushButton#toolbarButton:disabled{background:#18232d;border-color:#2c3b48;} QPushButton#toolbarButton:focus{border-color:#5ce0b6;} QPushButton#primary{background:#54c9a7;color:#102822;border:0;font-weight:650;} QPushButton#primary:hover{background:#78dfc1;} QLineEdit,QSpinBox,QDoubleSpinBox{background:#0d151d;border:1px solid #354655;border-radius:5px;padding:6px;selection-background-color:#357b69;} QWidget#stepper{background:transparent;} QSpinBox#stepperValue,QDoubleSpinBox#stepperValue{padding:3px 2px;border:1px solid #354655;border-radius:6px;} QSpinBox#stepperValue:focus,QDoubleSpinBox#stepperValue:focus{border-color:#5ce0b6;} QPushButton#stepperButton{background:#253340;border:1px solid #354655;border-radius:6px;padding:0;font-size:18px;font-weight:500;} QPushButton#stepperButton:hover{background:#344858;border-color:#5ce0b6;} QPushButton#stepperButton:pressed{background:#426658;} QPushButton#stepperButton:disabled{background:#18232d;color:#657583;border-color:#2c3b48;} 
+STYLE='''QWidget {background:transparent;color:#e0e7ee;font-family:"Segoe UI";font-size:13px;} QMainWindow{background:#101820;} QLabel#heading{font-size:25px;font-weight:650;} QLabel#section{font-size:17px;font-weight:600;} QLabel#muted{color:#96a7b6;font-size:12px;} QLabel#metric{font-size:24px;font-weight:650;color:#5ce0b6;} QFrame#panel{background:rgba(24,35,45,210);border:1px solid #2c3b48;border-radius:12px;} QFrame#panel QLabel,QFrame#panel QCheckBox {background:transparent;} QFrame#panel[selected="true"]{border:1px solid #5ce0b6;} QFrame#panel[dropTarget="true"]{border:1px solid #5ce0b6;background:rgba(42,78,76,230); } QFrame#sidebar{background:rgba(24,35,45,224);border:1px solid #40535f;border-radius:12px;} QFrame#statusCard{background:rgba(10,17,23,125);border:1px solid #354655;border-radius:8px;} QScrollArea,QStackedWidget{background:transparent;border:0;} QPushButton {background:#253340;border:1px solid #354655;border-radius:6px;padding:8px 12px;} QPushButton:hover{background:#344858;} QPushButton#toolbarButton{padding:0;border-radius:8px;} QPushButton#toolbarButton:hover{border-color:#5ce0b6;background:#304450;} QPushButton#toolbarButton:pressed{background:#426658;} QPushButton#toolbarButton:disabled{background:#18232d;border-color:#2c3b48;} QPushButton#toolbarButton:focus{border-color:#5ce0b6;} QPushButton#primary{background:#54c9a7;color:#102822;border:0;font-weight:650;} QPushButton#primary:hover{background:#78dfc1;} QLineEdit,QSpinBox,QDoubleSpinBox{background:#0d151d;border:1px solid #354655;border-radius:5px;padding:6px;selection-background-color:#357b69;} QWidget#stepper{background:transparent;} QSpinBox#stepperValue,QDoubleSpinBox#stepperValue{padding:3px 2px;border:1px solid #354655;border-radius:6px;} QSpinBox#stepperValue:focus,QDoubleSpinBox#stepperValue:focus{border-color:#5ce0b6;} QPushButton#stepperButton{background:#253340;border:1px solid #354655;border-radius:6px;padding:0;font-size:18px;font-weight:500;} QPushButton#stepperButton:hover{background:#344858;border-color:#5ce0b6;} QPushButton#stepperButton:pressed{background:#426658;} QPushButton#stepperButton:disabled{background:#18232d;color:#657583;border-color:#2c3b48;} 
 QScrollBar:vertical, QScrollBar:horizontal {
     background:transparent; border:none; margin:0px;
 }
@@ -644,13 +644,19 @@ def initial_window_size(available_width,available_height):
             min(DEFAULT_WINDOW_SIZE[1],max(1,available_height-48)))
 
 def dashboard_rows(widths,available,spacing=12):
-    rows=[]; row=[]; used=0
-    for i,w in enumerate(widths):
-        if row and used+spacing+w>available:
-            rows.append(tuple(row)); row=[]; used=0
-        used+=w+(spacing if row else 0); row.append(i)
-    if row: rows.append(tuple(row))
-    return tuple(rows)
+    # At most two columns, with a single-column fallback for narrow windows.
+    if not widths: return ()
+    slot_width=max(widths)
+    columns=2 if available>=2*slot_width+spacing else 1
+    return tuple(tuple(range(i,min(i+columns,len(widths)))) for i in range(0,len(widths),columns))
+
+CAMERA_DRAG_MIME='application/x-motionping-camera'
+
+def move_slot(items,source,target):
+    result=list(items)
+    if 0<=source<len(result) and 0<=target<len(result) and source!=target:
+        result.insert(target,result.pop(source))
+    return result
 
 class DashboardPreview(QWidget):
     """Read-only thumbnail; normalized zone points use exactly the fitted image rect."""
@@ -684,7 +690,8 @@ class DashboardPreview(QWidget):
 class CameraCard(QFrame):
     def __init__(self,win,cam):
         super().__init__(); self.setObjectName('panel'); self.cam=cam; self.win=win; self.last_frame=None
-        self.setSizePolicy(QSizePolicy.Fixed,QSizePolicy.Fixed); self.setCursor(Qt.PointingHandCursor); self.setToolTip('Configure this camera')
+        self.setSizePolicy(QSizePolicy.Fixed,QSizePolicy.Fixed); self.setCursor(Qt.PointingHandCursor); self.setToolTip('Click to configure · Drag to reorder')
+        self.setAcceptDrops(True); self.press_position=None; self.preferred_width=DASHBOARD_CARD_MIN_WIDTH
         l=QVBoxLayout(self); l.setContentsMargins(10,10,10,10); l.setSpacing(8)
         r=QHBoxLayout(); self.name=label(cam.c['name'],'section'); self.name.setWordWrap(True); r.addWidget(self.name,1); self.status=label(cam.status,'muted'); r.addWidget(self.status,0,Qt.AlignTop); l.addLayout(r)
         self.image=DashboardPreview(); l.addWidget(self.image,0,Qt.AlignHCenter)
@@ -697,13 +704,68 @@ class CameraCard(QFrame):
             if key!='motion': r.addStretch(1)
         l.addLayout(r)
         self.sync_size()
+    def mousePressEvent(self,event):
+        if event.button()==Qt.LeftButton:
+            self.press_position=event.position().toPoint()
+            event.accept(); return
+        super().mousePressEvent(event)
+    def mouseMoveEvent(self,event):
+        if self.press_position is not None and event.buttons() & Qt.LeftButton:
+            if (event.position().toPoint()-self.press_position).manhattanLength()>=QApplication.startDragDistance():
+                self.start_card_drag()
+            event.accept(); return
+        super().mouseMoveEvent(event)
     def mouseReleaseEvent(self,event):
-        if event.button()==Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+        pressed=self.press_position is not None
+        self.press_position=None
+        if pressed and event.button()==Qt.LeftButton and self.rect().contains(event.position().toPoint()):
             self.win.open_camera(self.cam); event.accept(); return
         super().mouseReleaseEvent(event)
+    def start_card_drag(self):
+        hotspot=self.press_position; self.press_position=None
+        drag=QDrag(self); mime=QMimeData()
+        mime.setData(CAMERA_DRAG_MIME,self.cam.c['id'].encode('utf8')); drag.setMimeData(mime)
+        drag.setPixmap(self.grab()); drag.setHotSpot(hotspot)
+        timer=QTimer(self); timer.setInterval(50); timer.timeout.connect(self.scroll_during_drag)
+        timer.start(); self.setCursor(Qt.ClosedHandCursor)
+        try: drag.exec(Qt.MoveAction)
+        finally:
+            timer.stop(); timer.deleteLater(); drag.deleteLater()
+            self.setCursor(Qt.PointingHandCursor)
+            for card in self.win.cards: card.highlight_drop(False)
+    def scroll_during_drag(self):
+        viewport=self.win.scroll.viewport(); pos=viewport.mapFromGlobal(QCursor.pos())
+        if not viewport.rect().contains(pos): return
+        bar=self.win.scroll.verticalScrollBar(); edge=min(48,max(1,viewport.height()//4))
+        if pos.y()<edge: bar.setValue(bar.value()-16)
+        elif pos.y()>=viewport.height()-edge: bar.setValue(bar.value()+16)
+    def valid_drop(self,event):
+        source=event.source()
+        return (isinstance(source,CameraCard) and source is not self and source.win is self.win
+                and source in self.win.cards and self in self.win.cards
+                and event.mimeData().hasFormat(CAMERA_DRAG_MIME))
+    def highlight_drop(self,enabled):
+        if self.property('dropTarget')==enabled: return
+        self.setProperty('dropTarget',enabled); self.style().unpolish(self); self.style().polish(self); self.update()
+    def dragEnterEvent(self,event):
+        if self.valid_drop(event):
+            self.highlight_drop(True); event.setDropAction(Qt.MoveAction); event.accept()
+        else: event.ignore()
+    def dragMoveEvent(self,event):
+        if self.valid_drop(event):
+            event.setDropAction(Qt.MoveAction); event.accept()
+        else: event.ignore()
+    def dragLeaveEvent(self,event):
+        self.highlight_drop(False); event.accept()
+    def dropEvent(self,event):
+        self.highlight_drop(False)
+        if self.valid_drop(event) and self.win.move_camera(event.source().cam,self.cam):
+            event.setDropAction(Qt.MoveAction); event.accept()
+        else: event.ignore()
     def sync_size(self):
-        # Keep room for the three live statistics on narrow portrait feeds.
-        self.setFixedWidth(max(DASHBOARD_CARD_MIN_WIDTH,self.image.width()+24,self.layout().minimumSize().width()+4))
+        # Use the largest preferred width as the common slot width during reflow.
+        self.preferred_width=max(DASHBOARD_CARD_MIN_WIDTH,self.image.width()+24,self.layout().minimumSize().width()+4)
+        if self.minimumWidth()<self.preferred_width: self.setFixedWidth(self.preferred_width)
     def refresh_stats(self):
         cs=self.cam.connection_stats; now=time.monotonic()
         stable=f'{cs.stability:.1f}%' if cs.stability is not None else '—'
@@ -851,13 +913,34 @@ class Window(QMainWindow):
             elif item.widget(): item.widget().deleteLater()
     def reflow_dashboard(self):
         if not self.cards: return
-        rows=dashboard_rows([c.width() for c in self.cards],self.scroll.viewport().width())
-        if rows==self.row_signature: return
-        self.clear_dashboard_rows(); self.row_signature=rows
+        slot_width=max(c.preferred_width for c in self.cards)
+        for card in self.cards:
+            if card.width()!=slot_width or card.minimumWidth()!=slot_width: card.setFixedWidth(slot_width)
+        rows=dashboard_rows([slot_width]*len(self.cards),self.scroll.viewport().width())
+        signature=(rows,slot_width)
+        if signature==self.row_signature: return
+        self.clear_dashboard_rows(); self.row_signature=signature
         for indices in rows:
             row=QHBoxLayout(); row.setSpacing(12); row.setAlignment(Qt.AlignTop)
             for i in indices: row.addWidget(self.cards[i],0,Qt.AlignTop)
             row.addStretch(1); self.grid.addLayout(row)
+    def move_camera(self,source,target):
+        # Move existing Camera and CameraCard objects; do not reconnect or recreate streams.
+        if source is target or source not in self.cameras or target not in self.cameras: return False
+        old_cameras=self.cameras[:]; old_cards=self.cards[:]
+        start=self.cameras.index(source); end=self.cameras.index(target)
+        self.cameras[:]=move_slot(self.cameras,start,end)
+        self.cards[:]=move_slot(self.cards,start,end)
+        try: self.save()
+        except Exception:
+            self.cameras[:]=old_cameras; self.cards[:]=old_cards
+            self.cfg['cameras']=[cam.c for cam in self.cameras]
+            QMessageBox.warning(self,'Camera order','Could not save the new camera order.')
+            return False
+        self.row_signature=None; self.reflow_dashboard()
+        self.system_status.refresh(time.monotonic()); self.select_cards()
+        self.last_interaction=time.monotonic()
+        return True
     def rebuild(self):
         self.clear_dashboard_rows()
         for card in self.cards: card.hide(); card.deleteLater()
