@@ -631,21 +631,33 @@ class CameraPage(QWidget):
 DEFAULT_WINDOW_SIZE=(1000,660)
 DASHBOARD_PREVIEW_WIDTH=225
 DASHBOARD_CARD_MIN_WIDTH=260
+DASHBOARD_GAP=12
+DASHBOARD_SCROLL_GUTTER=12
+SIDEBAR_MIN_WIDTH=390
+ROOT_HORIZONTAL_MARGIN=22
+BODY_GAP=14
+
+def dashboard_grid_min_width(slot_width=DASHBOARD_CARD_MIN_WIDTH,gutter=DASHBOARD_SCROLL_GUTTER):
+    return 2*slot_width+DASHBOARD_GAP+gutter
+
+def dashboard_window_min_width(slot_width=DASHBOARD_CARD_MIN_WIDTH,gutter=DASHBOARD_SCROLL_GUTTER):
+    return dashboard_grid_min_width(slot_width,gutter)+SIDEBAR_MIN_WIDTH+2*ROOT_HORIZONTAL_MARGIN+BODY_GAP
 
 def dashboard_preview_size(width,height):
     # Fixed preview width; height follows the native aspect ratio.
     return DASHBOARD_PREVIEW_WIDTH,max(1,round(DASHBOARD_PREVIEW_WIDTH*max(1,height)/max(1,width)))
 
-def initial_window_size(available_width,available_height):
-    # Leave room for the native window frame and title bar on small displays.
-    return (min(DEFAULT_WINDOW_SIZE[0],max(1,available_width-16)),
+def initial_window_size(available_width,available_height,minimum_width=None):
+    # Two camera slots are mandatory, even on a desktop narrower than the minimum.
+    minimum_width=dashboard_window_min_width() if minimum_width is None else minimum_width
+    return (max(minimum_width,min(DEFAULT_WINDOW_SIZE[0],max(1,available_width-16))),
             min(DEFAULT_WINDOW_SIZE[1],max(1,available_height-48)))
 
-def dashboard_rows(widths,available,spacing=12):
-    # At most two columns, with a single-column fallback for narrow windows.
+def dashboard_rows(widths,available,spacing=DASHBOARD_GAP):
+    # Keep two slots at minimum; add columns whenever another full slot fits.
     if not widths: return ()
     slot_width=max(widths)
-    columns=2 if available>=2*slot_width+spacing else 1
+    columns=max(2,(available+spacing)//(slot_width+spacing))
     return tuple(tuple(range(i,min(i+columns,len(widths)))) for i in range(0,len(widths),columns))
 
 CAMERA_DRAG_MIME='application/x-motionping-camera'
@@ -837,12 +849,12 @@ class SystemStatus(QWidget):
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle(f'MotionPing  |  v{VERSION}'); self.setMinimumSize(900,650); self.resize(*DEFAULT_WINDOW_SIZE); self.setWindowIcon(icon()); self.cfg=load(); self.paused=False; self.quitting=False; self.cards=[]; self.pages={}; self.active_page=None; self.started=time.monotonic(); self.last_interaction=self.started; self.fade=None; self.height_animation=None; self.sidebar_target=None
+        super().__init__(); self.setWindowTitle(f'MotionPing  |  v{VERSION}'); self.setMinimumSize(dashboard_window_min_width(),650); self.resize(*DEFAULT_WINDOW_SIZE); self.setWindowIcon(icon()); self.cfg=load(); self.paused=False; self.quitting=False; self.cards=[]; self.pages={}; self.active_page=None; self.started=time.monotonic(); self.last_interaction=self.started; self.fade=None; self.height_animation=None; self.sidebar_target=None
         self.capture_writer=CaptureWriter(); self.alerts=Alerts(self); self.smart=SmartService(DATA/'models'); self.updates=UpdateClient(); self.update_future=None; self.update_phase=''; self.cameras=[Camera(self,c) for c in self.cfg['cameras']]
-        root=BackgroundWidget(); self.setCentralWidget(root); l=QVBoxLayout(root); l.setContentsMargins(22,18,22,18); l.setSpacing(12)
+        root=BackgroundWidget(); self.setCentralWidget(root); l=QVBoxLayout(root); l.setContentsMargins(ROOT_HORIZONTAL_MARGIN,18,ROOT_HORIZONTAL_MARGIN,18); l.setSpacing(12)
         h=QHBoxLayout(); brand_icon=QLabel(); brand_icon.setPixmap(icon().pixmap(40,40)); brand_icon.setFixedSize(40,40); h.addWidget(brand_icon,0,Qt.AlignVCenter)
         brand=QVBoxLayout(); brand.setSpacing(1); brand.addWidget(label('MotionPing','heading')); tagline=label('Your cameras. Your rules.'); tagline.setStyleSheet('color:#5ce0b6;font-size:12px;'); brand.addWidget(tagline); h.addLayout(brand); h.addStretch(); self.pausebtn=tool_button('pause','Pause all',self.toggle_pause); h.addWidget(self.pausebtn); self.capturesbtn=tool_button('captures','Open captures',lambda:self.open_captures()); h.addWidget(self.capturesbtn); self.updatebtn=tool_button('update','Check for updates',self.update_check); h.addWidget(self.updatebtn); h.addWidget(tool_button('settings','Settings',lambda:Preferences(self).exec())); l.addLayout(h)
-        body=QHBoxLayout(); body.setSpacing(14); l.addLayout(body,1)
+        body=QHBoxLayout(); body.setSpacing(BODY_GAP); l.addLayout(body,1)
         self.notice_label=label('','muted'); self.notice_label.setWordWrap(True); self.notice_label.hide(); l.addWidget(self.notice_label)
         footer=QHBoxLayout(); footer.setSpacing(8)
         footer.addWidget(label('Local intelligence. Instant alerts.','muted')); footer.addStretch(1); footer.addWidget(label('Powered by','muted'))
@@ -850,8 +862,8 @@ class Window(QMainWindow):
         self.studio_link.setObjectName('muted'); self.studio_link.setTextFormat(Qt.RichText); self.studio_link.setTextInteractionFlags(Qt.TextBrowserInteraction); self.studio_link.setOpenExternalLinks(True); self.studio_link.setCursor(Qt.PointingHandCursor); self.studio_link.setToolTip('Support JIMHUB STUDIOS on Buy Me a Coffee (opens your browser)'); self.studio_link.setAccessibleName('JIMHUB STUDIOS — support the developer'); footer.addWidget(self.studio_link)
         footer.addWidget(label('|','muted')); footer.addWidget(label(f'v{VERSION}','muted')); l.addLayout(footer)
         self.home=QWidget(); body.addWidget(self.home,1); d=QVBoxLayout(self.home); d.setContentsMargins(0,0,0,0); r=QHBoxLayout(); self.summary=label('Cameras','section'); r.addWidget(self.summary); r.addSpacing(8); r.addWidget(button('+ Add camera',self.add,True)); r.addStretch(); d.addLayout(r)
-        self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.NoFrame); d.addWidget(self.scroll,1); self.gridhost=QWidget(); self.scroll.setWidget(self.gridhost); self.scroll.viewport().setAutoFillBackground(False); self.grid=QVBoxLayout(self.gridhost); self.grid.setContentsMargins(0,0,0,0); self.grid.setAlignment(Qt.AlignTop); self.grid.setSpacing(12); self.row_signature=None
-        self.sidebar=QFrame(); self.sidebar.setObjectName('sidebar'); self.sidebar.setMinimumWidth(390); self.sidebar.setMaximumWidth(440); self.sidebar.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Expanding); body.addWidget(self.sidebar,0,Qt.AlignTop)
+        self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.NoFrame); self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); d.addWidget(self.scroll,1); self.gridhost=QWidget(); self.scroll.setWidget(self.gridhost); self.scroll.viewport().setAutoFillBackground(False); self.grid=QVBoxLayout(self.gridhost); self.grid.setContentsMargins(0,0,0,0); self.grid.setAlignment(Qt.AlignTop); self.grid.setSpacing(12); self.row_signature=None
+        self.sidebar=QFrame(); self.sidebar.setObjectName('sidebar'); self.sidebar.setMinimumWidth(SIDEBAR_MIN_WIDTH); self.sidebar.setMaximumWidth(440); self.sidebar.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Expanding); body.addWidget(self.sidebar,0,Qt.AlignTop)
         side=QVBoxLayout(self.sidebar); side.setContentsMargins(15,15,15,15); self.stack=QStackedWidget(); side.addWidget(self.stack,1); self.system_status=SystemStatus(self); self.stack.addWidget(self.system_status); self.system_status.refresh(time.monotonic()); QTimer.singleShot(0,lambda:self.resize_sidebar(False))
         QApplication.instance().installEventFilter(self)
         self.tray=QSystemTrayIcon(icon(tray=True),self); self.tray.setToolTip('MotionPing'); menu=QMenu(self); menu.setMinimumWidth(255); menu.addAction('Open MotionPing',self.restore); self.tray_pause=menu.addAction('Pause all',self.toggle_pause); menu.addSeparator(); self.tray_start=menu.addAction('Start with Windows'); self.tray_start.setCheckable(True); self.tray_start.setChecked(self.cfg['autostart']); self.tray_start.triggered.connect(self.toggle_tray_startup); self.tray_update=menu.addAction('Check for updates',self.tray_update_check); menu.addSeparator(); menu.addAction('Exit',self.quit); self.tray.setContextMenu(menu); self.tray.activated.connect(lambda reason:self.restore() if reason==QSystemTrayIcon.DoubleClick else None); self.tray.show()
@@ -859,8 +871,8 @@ class Window(QMainWindow):
         self.save()
         screen=self.screen() or QApplication.primaryScreen()
         if screen is not None:
-            available=screen.availableGeometry(); width,height=initial_window_size(available.width(),available.height())
-            self.setMinimumSize(min(900,width),min(650,height)); self.resize(width,height)
+            available=screen.availableGeometry(); width,height=initial_window_size(available.width(),available.height(),self.minimumWidth())
+            self.setMinimumHeight(min(650,height)); self.resize(width,height)
         if self.cfg['autostart']:
             try: self.set_startup(True)
             except Exception: self.notice('Could not register Windows startup; check Settings.')
@@ -906,16 +918,24 @@ class Window(QMainWindow):
                 row.deleteLater()
             elif item.widget(): item.widget().deleteLater()
     def reflow_dashboard(self):
+        slot_width=max((c.preferred_width for c in self.cards),default=DASHBOARD_CARD_MIN_WIDTH)
+        # Reserve the vertical scrollbar even when hidden, so wrapping is stable
+        # as the scrollbar appears or disappears. No horizontal scrolling.
+        gutter=max(DASHBOARD_SCROLL_GUTTER,self.scroll.verticalScrollBar().sizeHint().width())
+        grid_min=dashboard_grid_min_width(slot_width,gutter)
+        window_min=dashboard_window_min_width(slot_width,gutter)
+        if self.home.minimumWidth()!=grid_min: self.home.setMinimumWidth(grid_min)
+        if self.minimumWidth()!=window_min: self.setMinimumWidth(window_min)
         if not self.cards: return
-        slot_width=max(c.preferred_width for c in self.cards)
         for card in self.cards:
             if card.width()!=slot_width or card.minimumWidth()!=slot_width: card.setFixedWidth(slot_width)
-        rows=dashboard_rows([slot_width]*len(self.cards),self.scroll.viewport().width())
+        available=max(0,self.scroll.contentsRect().width()-gutter)
+        rows=dashboard_rows([slot_width]*len(self.cards),available)
         signature=(rows,slot_width)
         if signature==self.row_signature: return
         self.clear_dashboard_rows(); self.row_signature=signature
         for indices in rows:
-            row=QHBoxLayout(); row.setSpacing(12); row.setAlignment(Qt.AlignTop)
+            row=QHBoxLayout(); row.setContentsMargins(0,0,0,0); row.setSpacing(DASHBOARD_GAP); row.setAlignment(Qt.AlignTop)
             for i in indices: row.addWidget(self.cards[i],0,Qt.AlignTop)
             row.addStretch(1); self.grid.addLayout(row)
     def move_camera(self,source,target):
