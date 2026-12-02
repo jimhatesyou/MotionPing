@@ -19,7 +19,7 @@ DATA=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'MotionPing'
 DATA.mkdir(parents=True,exist_ok=True)
 CFG=DATA/'settings.json'
 CAM_DEFAULT={'name':'Camera','zone':[], 'sensitivity':65,'duration':.4,'detection_interval':DEFAULT_INTERVAL,'cooldown':12,'sound':'','volume':80,'allow_plain':False,'url_secret':'','enabled':True,'pause_media':False,'area':'custom','detection_mode':'all','capture_snapshot':False,'capture_video':False,'capture_seconds':10,'capture_stop_on_quiet':True,'alert_day':'','alerts_today':0,'tuning_locked':True}
-DEFAULT={'cameras':[], 'autostart':False,'repository':'','dashboard_zones':True}
+DEFAULT={'cameras':[], 'autostart':False,'dashboard_zones':True}
 def protect(s, decrypt=False):
     if not s: return ''
     if sys.platform!='win32': return ''
@@ -211,14 +211,12 @@ QWidget#intervalTicks{background:transparent;}
  QRadioButton{spacing:7px;font-weight:600;background:transparent;} QRadioButton::indicator{width:13px;height:13px;border:1px solid #738797;border-radius:7px;background:#101820;} QRadioButton::indicator:checked{background:#5ce0b6;border:1px solid #5ce0b6;} QToolTip{color:#e0e7ee;background:#263440;border:1px solid #43515d;}'''
 
 
-from version import DEFAULT_REPOSITORY
-
 def load():
     try:
         cfg=DEFAULT|json.loads(CFG.read_text(encoding='utf8'))
     except (OSError,ValueError):
         cfg=DEFAULT.copy(); cfg['cameras']=[]
-    cfg['repository']=cfg.get('repository') or DEFAULT_REPOSITORY
+    cfg.pop('repository',None)  # Remove legacy custom update sources.
     # Preserve the old global setting for existing cameras only. Explicit per-camera values win.
     old_pause=bool(cfg.pop('pause_media',False))
     cfg['cameras']=[normalize_detection_settings(CAM_DEFAULT|{'pause_media':old_pause}|c) for c in cfg['cameras']]
@@ -790,16 +788,12 @@ class Preferences(BackgroundDialog):
         self.start=QCheckBox('Start with Windows (system tray only)'); self.start.setChecked(win.cfg['autostart']); l.addWidget(self.start)
         self.zones=QCheckBox('Show detection zones on dashboard'); self.zones.setChecked(win.cfg.get('dashboard_zones',True)); l.addWidget(self.zones)
         note=label('Configure media pausing individually in each camera’s alert sound settings. Closing the window keeps monitoring in the tray.','muted'); note.setWordWrap(True); l.addWidget(note)
-        l.addWidget(label('Updates','section')); self.repo=QLineEdit(win.cfg['repository']); self.repo.setPlaceholderText('GitHub owner/repository'); l.addWidget(self.repo); note=label('Use only the publisher’s trusted repository. Updates install code from its GitHub Releases.','muted'); note.setWordWrap(True); l.addWidget(note)
         r=QHBoxLayout(); r.addStretch(); r.addWidget(button('Cancel',self.reject)); r.addWidget(button('Save',self.apply,True)); l.addLayout(r)
     def apply(self):
-        from updates import repo_name
-        repo=self.repo.text().strip()
         try:
-            if repo: repo_name(repo)
             self.win.set_startup(self.start.isChecked())
-            self.win.cfg.update(autostart=self.start.isChecked(),repository=repo,dashboard_zones=self.zones.isChecked()); self.win.save(); self.win.tray_start.setChecked(self.start.isChecked())
-        except Exception: QMessageBox.warning(self,'Settings','Could not save startup settings, or repository is invalid.'); return
+            self.win.cfg.update(autostart=self.start.isChecked(),dashboard_zones=self.zones.isChecked()); self.win.save(); self.win.tray_start.setChecked(self.start.isChecked())
+        except Exception: QMessageBox.warning(self,'Settings','Could not save settings.'); return
         self.accept()
 
 class SystemStatus(QWidget):
@@ -1024,9 +1018,7 @@ class Window(QMainWindow):
         if self.paused: self.alerts.queue.clear()
     def update_check(self):
         if self.update_future: return
-        if not self.cfg['repository']:
-            QMessageBox.information(self,'Updates','Set the publisher’s GitHub owner/repository in Settings first.'); return
-        self.tray_update.setEnabled(False); self.updatebtn.setEnabled(False); self.updatebtn.setToolTip('Checking…'); self.updatebtn.setAccessibleName('Checking…'); self.update_phase='check'; self.update_future=self.updates.check(self.cfg['repository'])
+        self.tray_update.setEnabled(False); self.updatebtn.setEnabled(False); self.updatebtn.setToolTip('Checking…'); self.updatebtn.setAccessibleName('Checking…'); self.update_phase='check'; self.update_future=self.updates.check()
     def update_tick(self):
         if not self.update_future or not self.update_future.done(): return
         f=self.update_future; self.update_future=None; self.tray_update.setEnabled(True); self.updatebtn.setEnabled(True); self.updatebtn.setToolTip('Check for updates'); self.updatebtn.setAccessibleName('Check for updates')
@@ -1040,8 +1032,6 @@ class Window(QMainWindow):
                 prompt.setTextFormat(Qt.TextFormat.PlainText)
                 prompt.setText(f'MotionPing {result[0]} is now available.')
                 details=f'Installed version: v{VERSION}\nLatest version: {result[0]}\n\nYour camera configurations, preferences and saved captures will be preserved. MotionPing will restart automatically after installation.'
-                if self.cfg['repository'].casefold()!=DEFAULT_REPOSITORY.casefold():
-                    details+=f'\n\nCustom update source: {self.cfg["repository"]}. Only install updates from a source you trust.'
                 prompt.setInformativeText(details)
                 install=prompt.addButton('Install update',QMessageBox.ButtonRole.AcceptRole)
                 later=prompt.addButton('Later',QMessageBox.ButtonRole.RejectRole)

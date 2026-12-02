@@ -9,8 +9,15 @@ class InstallerUpdates(unittest.TestCase):
         url='https://github.com/jimhatesyou/MotionPing/releases/download/v1.0.1/'
         release={'tag_name':'v1.0.1','assets':[{'name':name,'digest':digest,'browser_download_url':url+name} for name in ('MotionPing.zip','MotionPing_Setup_v1.0.1.exe')]}
         with patch.object(updates,'VERSION','1.0.0'), patch.object(updates,'fetch',return_value=json.dumps(release).encode()):
-            with patch.object(sys,'frozen',False,create=True): self.assertTrue(updates.check('jimhatesyou/MotionPing')[1].endswith('MotionPing.zip'))
-            with patch.object(sys,'frozen',True,create=True): self.assertTrue(updates.check('jimhatesyou/MotionPing')[1].endswith('MotionPing_Setup_v1.0.1.exe'))
+            with patch.object(sys,'frozen',False,create=True): self.assertTrue(updates.check()[1].endswith('MotionPing.zip'))
+            with patch.object(sys,'frozen',True,create=True): self.assertTrue(updates.check()[1].endswith('MotionPing_Setup_v1.0.1.exe'))
+    def test_official_update_source_only(self):
+        release={'tag_name':'v9.0.0','assets':[{'name':'MotionPing.zip','digest':'sha256:'+'0'*64,'browser_download_url':'https://github.com/other/project/releases/download/v9.0.0/MotionPing.zip'}]}
+        with patch.object(updates,'fetch',return_value=json.dumps(release).encode()) as fetch:
+            with patch.object(sys,'frozen',False,create=True):
+                with self.assertRaisesRegex(ValueError,'Unexpected asset URL'): updates.check()
+            fetch.assert_called_once_with('https://api.github.com/repos/jimhatesyou/MotionPing/releases/latest',2*1024*1024)
+        with self.assertRaises(TypeError): updates.check('other/project')
     def test_installer_checksum_and_header(self):
         raw=b'MZ'+b'sample installer'
         with tempfile.TemporaryDirectory() as td:

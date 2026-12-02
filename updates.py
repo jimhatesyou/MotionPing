@@ -27,8 +27,8 @@ def fetch(url, limit):
         if len(data)>limit: raise ValueError('Release download is too large.')
         return data
 
-def check(repo):
-    repo=repo_name(repo)
+def check():
+    repo=DEFAULT_REPOSITORY
     release=json.loads(fetch(f'https://api.github.com/repos/{repo}/releases/latest',2*1024*1024))
     tag=release['tag_name']
     if release.get('draft') or release.get('prerelease') or version_tuple(tag)<=version_tuple(VERSION): return None
@@ -100,6 +100,6 @@ def launch_installer(root,logpath):
 
 class UpdateClient:
     def __init__(self): self.pool=ThreadPoolExecutor(max_workers=1)
-    def check(self,repo): return self.pool.submit(check,repo)
+    def check(self): return self.pool.submit(check)
     def prepare(self,release): return self.pool.submit(prepare,release)
     def close(self): self.pool.shutdown(wait=False,cancel_futures=True)
