@@ -867,7 +867,10 @@ class Window(QMainWindow):
         side=QVBoxLayout(self.sidebar); side.setContentsMargins(15,15,15,15); self.stack=QStackedWidget(); side.addWidget(self.stack,1); self.system_status=SystemStatus(self); self.stack.addWidget(self.system_status); self.system_status.refresh(time.monotonic()); QTimer.singleShot(0,lambda:self.resize_sidebar(False))
         QApplication.instance().installEventFilter(self)
         self.tray=QSystemTrayIcon(icon(tray=True),self); self.tray.setToolTip('MotionPing'); menu=QMenu(self); menu.setMinimumWidth(255); menu.addAction('Open MotionPing',self.restore); self.tray_pause=menu.addAction('Pause all',self.toggle_pause); menu.addSeparator(); self.tray_start=menu.addAction('Start with Windows'); self.tray_start.setCheckable(True); self.tray_start.setChecked(self.cfg['autostart']); self.tray_start.triggered.connect(self.toggle_tray_startup); self.tray_update=menu.addAction('Check for updates',self.tray_update_check); menu.addSeparator(); menu.addAction('Exit',self.quit); self.tray.setContextMenu(menu); self.tray.activated.connect(lambda reason:self.restore() if reason==QSystemTrayIcon.DoubleClick else None); self.tray.show()
-        self.rebuild(); self.timer=QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(70); self.last_cards=0
+        self.rebuild()
+        # Monitoring is independent of whether the main window has ever been shown.
+        self.monitor_timer=QTimer(self); self.monitor_timer.setInterval(70); self.monitor_timer.timeout.connect(self.monitor_tick)
+        self.dashboard_timer=QTimer(self); self.dashboard_timer.setInterval(150); self.dashboard_timer.timeout.connect(self.refresh_dashboard)
         self.save()
         screen=self.screen() or QApplication.primaryScreen()
         if screen is not None:
@@ -876,6 +879,23 @@ class Window(QMainWindow):
         if self.cfg['autostart']:
             try: self.set_startup(True)
             except Exception: self.notice('Could not register Windows startup; check Settings.')
+        self.start_monitoring()
+    def start_monitoring(self):
+        # Called for both normal and --tray startup, before entering the Qt event loop.
+        # Camera constructors have already launched the decoder workers.
+        self.monitor_timer.start()
+        self.dashboard_timer.start()
+        # Preload an already downloaded AI model without waiting for a camera page.
+        if any(c.c['enabled'] and c.stream is not None and c.c.get('detection_mode','all')!='all' for c in self.cameras):
+            if (DATA/'models'/MODEL_NAME).is_file(): self.smart.ensure()
+        self.refresh_tray_status()
+    def refresh_tray_status(self):
+        enabled=sum(bool(c.c['enabled']) for c in self.cameras)
+        live=sum(bool(c.c['enabled'] and c.live and not c.demo) for c in self.cameras)
+        alerts=sum(today_count(c.c) for c in self.cameras)
+        tip=f'MotionPing · {live}/{enabled} cameras live\n{alerts} motion alerts today'
+        if self.paused: tip+=' · Paused'
+        if self.tray.toolTip()!=tip: self.tray.setToolTip(tip)
     def save(self):
         self.cfg['cameras']=[cam.c for cam in self.cameras]; tmp=CFG.with_suffix('.tmp'); tmp.write_text(json.dumps(self.cfg,indent=2),encoding='utf8'); tmp.replace(CFG)
     def set_startup(self,enabled):
@@ -1069,31 +1089,39 @@ class Window(QMainWindow):
                 subprocess.Popen([str(exe),str(helper),str(BASE),str(result/'payload'),str(os.getpid()),str(DATA/'update.log')],cwd=result)
                 self.quit()
         except Exception as e: QMessageBox.warning(self,'Update',str(e))
-    def tick(self):
+    def monitor_tick(self):
+        # Keep decoding, detection, recordings, alerts and counters active in the tray.
+        # Never gate this timer on window or widget visibility.
+        if self.quitting: return
         now=time.monotonic()
         for c in self.cameras:
             c.tick(now); c.connection_stats.observe(now, bool(c.c['enabled'] and not c.demo and c.stream is not None), bool(c.live and not c.demo))
-        self.alerts.tick(now); self.update_tick()
+        self.alerts.tick(now); self.refresh_tray_status()
+    def refresh_dashboard(self):
+        if self.quitting: return
+        self.update_tick()
+        if self.quitting: return
+        if not self.isVisible(): return
+        now=time.monotonic()
         if self.active_page:
             if self.active_page.preview.edit or QApplication.activeModalWidget() or QApplication.mouseButtons()!=Qt.NoButton:
                 self.last_interaction=now
             elif now-self.last_interaction>=45:
                 self.dashboard(force=True)
-        if self.isVisible() and now-self.last_cards>.15:
-            self.last_cards=now
-            for card in self.cards: card.refresh()
-            self.reflow_dashboard()
-            self.summary.setText(f'Cameras  ·  {sum(c.live for c in self.cameras)} / {len(self.cameras)} live')
-            if self.active_page: self.active_page.refresh()
-            else: self.system_status.refresh(now)
-            self.resize_sidebar()
-    def restore(self): self.showNormal(); self.raise_(); self.activateWindow()
+        for card in self.cards: card.refresh()
+        self.reflow_dashboard()
+        self.summary.setText(f'Cameras  ·  {sum(c.live for c in self.cameras)} / {len(self.cameras)} live')
+        if self.active_page: self.active_page.refresh()
+        else: self.system_status.refresh(now)
+        self.resize_sidebar()
+    def restore(self):
+        self.showNormal(); self.raise_(); self.activateWindow(); self.refresh_dashboard()
     def quit(self): self.quitting=True; self.close(); QApplication.quit()
     def closeEvent(self,event):
         if not self.quitting and QSystemTrayIcon.isSystemTrayAvailable():
             if self.active_page and self.active_page.preview.edit: self.active_page.cancel_edit()
             self.hide(); event.ignore(); return
-        self.timer.stop(); self.alerts.close(); self.updates.close(); self.smart.close()
+        self.monitor_timer.stop(); self.dashboard_timer.stop(); self.alerts.close(); self.updates.close(); self.smart.close()
         for c in self.cameras: c.close()
         self.capture_writer.close(); self.tray.hide(); event.accept(); QApplication.quit()
 
