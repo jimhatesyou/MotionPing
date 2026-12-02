@@ -26,7 +26,11 @@ class Dashboard(unittest.TestCase):
         p.set_frame(np.zeros((1920,1080,3),np.uint8)); self.assertEqual((p.width(),p.height()),(225,400))
     def test_default_window_size(self):
         self.assertEqual(app.initial_window_size(1920,1080),(1000,660))
-        self.assertEqual(app.initial_window_size(800,600),(784,552))
+        self.assertEqual(app.initial_window_size(800,600),(app.dashboard_window_min_width(),552))
+        self.assertEqual(app.initial_window_size(1920,1080,1100),(1100,660))
+        self.assertEqual(app.dashboard_grid_min_width(),544)
+        self.assertEqual(app.dashboard_window_min_width(),992)
+        self.assertEqual(app.dashboard_window_min_width(280,16),1036)
     def test_card_width_is_orientation_independent(self):
         import numpy as np
         win=SimpleNamespace(cfg={'dashboard_zones':True})
@@ -39,10 +43,34 @@ class Dashboard(unittest.TestCase):
         self.assertLess(card.sizeHint().height(),portrait)
     def test_compact_rows(self):
         self.assertEqual(app.dashboard_rows([260]*5,800),((0,1),(2,3),(4,)))
-        self.assertEqual(app.dashboard_rows([260]*3,1800),((0,1),(2,)))
-        self.assertEqual(app.dashboard_rows([260]*3,531),((0,),(1,),(2,)))
+        self.assertEqual(app.dashboard_rows([260]*5,804),((0,1,2),(3,4)))
+        self.assertEqual(app.dashboard_rows([260]*5,1076),((0,1,2,3),(4,)))
+        self.assertEqual(app.dashboard_rows([260]*6,1348),((0,1,2,3,4),(5,)))
+        self.assertEqual(app.dashboard_rows([260]*3,1800),((0,1,2),))
+        self.assertEqual(app.dashboard_rows([260]*3,531),((0,1),(2,)))
         self.assertEqual(app.dashboard_rows([260]*3,532),((0,1),(2,)))
+        self.assertEqual(app.dashboard_rows([260],100),((0,),))
         self.assertEqual(app.dashboard_rows([],800),())
+    def test_reflow_enforces_window_and_grid_minimum(self):
+        outer=app.QMainWindow(); home=app.QWidget(); scroll=app.QScrollArea()
+        scroll.setFrameShape(app.QFrame.NoFrame); scroll.resize(1500,600)
+        host=app.QWidget(); grid=app.QVBoxLayout(host); scroll.setWidget(host)
+        cards=[app.QFrame() for _ in range(6)]
+        for card in cards: card.preferred_width=260
+        win=SimpleNamespace(cards=cards,home=home,scroll=scroll,grid=grid,row_signature=None,
+                            minimumWidth=outer.minimumWidth,setMinimumWidth=outer.setMinimumWidth)
+        win.clear_dashboard_rows=lambda:app.Window.clear_dashboard_rows(win)
+        app.Window.reflow_dashboard(win)
+        gutter=max(app.DASHBOARD_SCROLL_GUTTER,scroll.verticalScrollBar().sizeHint().width())
+        self.assertEqual(home.minimumWidth(),app.dashboard_grid_min_width(260,gutter))
+        self.assertEqual(outer.minimumWidth(),app.dashboard_window_min_width(260,gutter))
+        self.assertEqual(win.row_signature[0],((0,1,2,3,4),(5,)))
+        scroll.resize(500,600); app.Window.reflow_dashboard(win)
+        self.assertEqual(win.row_signature[0],((0,1),(2,3),(4,5)))
+        cards[0].preferred_width=280; app.Window.reflow_dashboard(win)
+        self.assertEqual(outer.minimumWidth(),app.dashboard_window_min_width(280,gutter))
+        self.assertTrue(all(card.width()==280 for card in cards))
+        outer.close(); scroll.close(); home.close()
     def test_move_slots(self):
         self.assertEqual(app.move_slot(['A','B','C','D'],0,3),['B','C','D','A'])
         self.assertEqual(app.move_slot(['A','B','C','D'],3,0),['D','A','B','C'])
