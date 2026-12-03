@@ -13,7 +13,7 @@ MotionPing is a Windows application that turns RTSP/RTSPS camera streams, includ
 - Automatic detection presets with optional manual adjustments.
 - Custom alert sounds and optional media pause/resume.
 - JPEG snapshots and configurable MP4 event recordings (1–60 seconds).
-- Live camera statistics, system tray monitoring and Start with Windows.
+- Live camera statistics, system tray monitoring, Start with Windows and optional seven-second live alert previews.
 - Built-in updates through GitHub Releases.
 
 ## Download

@@ -62,7 +62,7 @@ class TrayStartup(unittest.TestCase):
                     self.assertTrue(win.cameras[0].live)
                     self.assertIsNotNone(win.cameras[0].frame)
                     self.assertGreater(win.cameras[0].connection_stats.connected_for(time.monotonic()),0)
-                    alerts.enqueue.assert_called_once_with(win.cameras[0])
+                    alerts.enqueue.assert_called_once_with(win.cameras[0],motion=True)
                     self.assertGreater(alerts.tick.call_count,1)
                     self.assertIn('1/1 cameras live',win.tray.toolTip())
                     self.assertIn('1 motion alerts today',win.tray.toolTip())

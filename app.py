@@ -19,7 +19,7 @@ DATA=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'MotionPing'
 DATA.mkdir(parents=True,exist_ok=True)
 CFG=DATA/'settings.json'
 CAM_DEFAULT={'name':'Camera','zone':[], 'sensitivity':65,'duration':.4,'detection_interval':DEFAULT_INTERVAL,'cooldown':12,'sound':'','volume':80,'allow_plain':False,'url_secret':'','enabled':True,'pause_media':False,'area':'custom','detection_mode':'all','capture_snapshot':False,'capture_video':False,'capture_seconds':10,'capture_stop_on_quiet':True,'alert_day':'','alerts_today':0,'tuning_locked':True}
-DEFAULT={'cameras':[], 'autostart':False,'dashboard_zones':True}
+DEFAULT={'cameras':[], 'autostart':False,'dashboard_zones':True,'alert_popover':True}
 def protect(s, decrypt=False):
     if not s: return ''
     if sys.platform!='win32': return ''
@@ -222,6 +222,37 @@ def load():
     cfg['cameras']=[normalize_detection_settings(CAM_DEFAULT|{'pause_media':old_pause}|c) for c in cfg['cameras']]
     return cfg
 
+class ToggleSwitch(QCheckBox):
+    """Checkbox semantics, accessible label, keyboard support, and a painted on/off switch."""
+    def __init__(self,text='',parent=None):
+        super().__init__(text,parent)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAccessibleName(text)
+        self.setSizePolicy(QSizePolicy.Preferred,QSizePolicy.Fixed)
+    def sizeHint(self):
+        return QSize(self.fontMetrics().horizontalAdvance(self.text())+48,
+                     max(26,self.fontMetrics().height()+8))
+    def minimumSizeHint(self):
+        return self.sizeHint()
+    def hitButton(self,pos):
+        return self.rect().contains(pos)
+    def paintEvent(self,event):
+        p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        checked=self.isChecked(); enabled=self.isEnabled()
+        y=(self.height()-18)/2
+        track=QRectF(2,y,34,18)
+        p.setPen(QPen(QColor('#5ce0b6' if checked and enabled else '#526574'),1))
+        p.setBrush(QColor('#54c9a7' if checked and enabled else '#344552' if enabled else '#293540'))
+        p.drawRoundedRect(track,9,9)
+        p.setPen(Qt.NoPen); p.setBrush(QColor('#effff9' if checked and enabled else '#a6b4c1' if enabled else '#657583'))
+        p.drawEllipse(QRectF(20 if checked else 4,y+2,14,14))
+        if self.hasFocus():
+            p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor('#5ce0b6'),1,Qt.DotLine))
+            p.drawRoundedRect(QRectF(0,y-2,38,22),11,11)
+        p.setPen(QColor('#e0e7ee' if enabled else '#748392'))
+        p.drawText(QRectF(44,0,max(0,self.width()-44),self.height()),Qt.AlignVCenter|Qt.AlignLeft,self.text())
+        p.end()
+
 def button(text,fn,primary=False):
     b=QPushButton(text); b.clicked.connect(fn)
     if primary: b.setObjectName('primary')
@@ -259,7 +290,7 @@ class CameraDialog(BackgroundDialog):
         try: url=protect(c['url_secret'],True)
         except Exception: url=''
         self.url=QLineEdit(url); self.url.setEchoMode(QLineEdit.Password); self.url.setPlaceholderText('rtsps://…'); show=QPushButton('Show'); show.setCheckable(True); show.toggled.connect(lambda b:self.url.setEchoMode(QLineEdit.Normal if b else QLineEdit.Password)); rr=QHBoxLayout(); rr.addWidget(self.url,1); rr.addWidget(show); f.addRow('Stream URL',rr)
-        self.plain=QCheckBox('Allow unencrypted local RTSP fallback'); self.plain.setChecked(c['allow_plain']); l.addWidget(self.plain)
+        self.plain=ToggleSwitch('Allow unencrypted local RTSP fallback'); self.plain.setChecked(c['allow_plain']); l.addWidget(self.plain)
         note=label('Paste a camera RTSP/RTSPS URL. Stored with Windows user encryption. The decoder does not verify TLS certificates; use a trusted LAN.','muted'); note.setWordWrap(True); l.addWidget(note)
         r=QHBoxLayout(); r.addStretch(); r.addWidget(button('Cancel',self.reject)); r.addWidget(button('Save',self.apply,True)); l.addLayout(r)
     def apply(self):
@@ -373,7 +404,7 @@ class Camera:
                 record_today(self.c)
                 try: self.win.save()
                 except OSError: logging.exception("Could not persist daily alert count")
-            self.last_alert=time.strftime('%I:%M:%S %p'); self.win.alerts.enqueue(self)
+            self.last_alert=time.strftime('%I:%M:%S %p'); self.win.alerts.enqueue(self,motion=not self.demo)
     def suppress_scene(self,now,frame):
         # Preserve cooldown and discard unaccepted candidates. Already accepted
         # fixed-length clips continue to their selected duration, even if blocked.
@@ -393,11 +424,11 @@ class Alerts:
         self.win=win; self.media=MediaWorker(); self.queue=deque(); self.current=None; self.phase='idle'; self.future=None; self.deadline=0; self.held=False
         self.player=QMediaPlayer(win); self.audio=QAudioOutput(win); self.player.setAudioOutput(self.audio)
         self.player.mediaStatusChanged.connect(self.status); self.player.errorOccurred.connect(lambda *_:self.error()); self.player.durationChanged.connect(self.duration)
-    def enqueue(self,cam):
+    def enqueue(self,cam,motion=False):
         if self.current and self.current[0]==cam.c['id']: return
         if any(a[0]==cam.c['id'] for a in self.queue): return
         if len(self.queue)>=20: return
-        self.queue.append((cam.c['id'],cam.c['sound'],cam.c['volume'],bool(cam.c['pause_media'])))
+        self.queue.append((cam.c['id'],cam.c['sound'],cam.c['volume'],bool(cam.c['pause_media']),bool(motion)))
     def tick(self,now):
         if self.phase=='idle' and self.queue:
             self.current=self.queue.popleft(); self.held=False
@@ -420,12 +451,15 @@ class Alerts:
             self.finish()
     def start(self,now):
         self.phase='playing'; self.deadline=now+15
-        _,sound,volume,_=self.current; path=Path(sound) if sound else BASE/'chime.wav'
+        camera_id,sound,volume,_,motion=self.current; path=Path(sound) if sound else BASE/'chime.wav'
         if not path.is_file(): path=BASE/'chime.wav'
         try:
             self.audio.setVolume(volume/100); self.player.setSource(QUrl.fromLocalFile(str(path)))
             if self.phase=='playing': self.player.play()
         except Exception: self.error()
+        if motion:
+            try: self.win.show_alert_popover(camera_id)
+            except Exception: logging.exception('Could not display camera alert preview')
     def duration(self,d):
         if self.phase=='playing' and d>0: self.deadline=time.monotonic()+max(15,d/1000+10)
     def status(self,s):
@@ -520,17 +554,17 @@ class CameraPage(QWidget):
         f=QFormLayout(); self.dur=NoWheelDoubleSpinBox(); self.dur.setRange(0,5); self.dur.setSingleStep(.1); self.dur.setSuffix(' s'); self.dur.setValue(c['duration']); f.addRow('Minimum motion',numeric_stepper(self.dur)); self.cool=NoWheelSpinBox(); self.cool.setRange(1,120); self.cool.setSuffix(' s'); self.cool.setValue(c['cooldown']); f.addRow('Alert cooldown',numeric_stepper(self.cool)); tuning.addLayout(f)
         s.addWidget(label('Alert sound','section')); self.sound=label('','muted'); self.sound.setWordWrap(True); s.addWidget(self.sound); r=QHBoxLayout(); r.addWidget(button('Choose',self.choose)); r.addWidget(button('Test',lambda:win.alerts.enqueue(cam))); r.addWidget(button('Default',self.default_sound)); s.addLayout(r)
         self.vol_label=label(''); s.addWidget(self.vol_label); self.vol=NoWheelSlider(Qt.Horizontal); self.vol.setRange(0,100); self.vol.setValue(c['volume']); s.addWidget(self.vol)
-        self.pause_media=QCheckBox('Pause media during alert'); self.pause_media.setChecked(c['pause_media']); self.pause_media.setToolTip('Pause active Windows media 0.5 s before this chime and resume 0.5 s after it ends.'); self.pause_media.toggled.connect(self.set_media_pause); s.addWidget(self.pause_media)
+        self.pause_media=ToggleSwitch('Pause media during alert'); self.pause_media.setChecked(c['pause_media']); self.pause_media.setToolTip('Pause active Windows media 0.5 s before this chime and resume 0.5 s after it ends.'); self.pause_media.toggled.connect(self.set_media_pause); s.addWidget(self.pause_media)
         s.addWidget(label('Event captures','section'))
-        self.snap=QCheckBox('Save midpoint snapshot'); self.snap.setChecked(c.get('capture_snapshot',False)); self.snap.setToolTip('Save a JPEG near the midpoint of each accepted motion event.'); self.snap.toggled.connect(lambda v:self.set_capture('capture_snapshot',v)); s.addWidget(self.snap)
-        self.clip=QCheckBox('Record video'); self.clip.setChecked(c.get('capture_video',False)); self.clip.setToolTip('Save an MP4 starting at detected motion.'); s.addWidget(self.clip)
+        self.snap=ToggleSwitch('Save midpoint snapshot'); self.snap.setChecked(c.get('capture_snapshot',False)); self.snap.setToolTip('Save a JPEG near the midpoint of each accepted motion event.'); self.snap.toggled.connect(lambda v:self.set_capture('capture_snapshot',v)); s.addWidget(self.snap)
+        self.clip=ToggleSwitch('Record video'); self.clip.setChecked(c.get('capture_video',False)); self.clip.setToolTip('Save an MP4 starting at detected motion.'); s.addWidget(self.clip)
         self.clip_options=QWidget(); clip_layout=QVBoxLayout(self.clip_options); clip_layout.setContentsMargins(0,0,0,0); clip_layout.setSpacing(6)
         capture_form=QFormLayout(); self.clip_seconds=NoWheelSpinBox(); self.clip_seconds.setRange(1,60); self.clip_seconds.setSuffix(' s'); self.clip_seconds.setValue(normalize_clip_limit(c.get('capture_seconds',10))); self.clip_seconds.setToolTip('Recording length from the start of detected motion.'); capture_form.addRow('Recording duration',numeric_stepper(self.clip_seconds)); clip_layout.addLayout(capture_form)
-        self.clip_stop=QCheckBox('Stop when motion ends'); self.clip_stop.setChecked(c.get('capture_stop_on_quiet',True)); self.clip_stop.setToolTip('When off, record the full selected duration even if motion stops.'); clip_layout.addWidget(self.clip_stop); s.addWidget(self.clip_options); self.clip_options.setVisible(self.clip.isChecked())
+        self.clip_stop=ToggleSwitch('Stop when motion ends'); self.clip_stop.setChecked(c.get('capture_stop_on_quiet',True)); self.clip_stop.setToolTip('When off, record the full selected duration even if motion stops.'); clip_layout.addWidget(self.clip_stop); s.addWidget(self.clip_options); self.clip_options.setVisible(self.clip.isChecked())
         self.clip.toggled.connect(self.clip_options.setVisible); self.clip.toggled.connect(lambda v:self.set_capture('capture_video',v)); self.clip_seconds.valueChanged.connect(lambda v:self.set_capture('capture_seconds',v)); self.clip_stop.toggled.connect(lambda v:self.set_capture('capture_stop_on_quiet',v))
         capnote=label('Local files only. No continuous recording. Files are kept until you delete them.','muted'); capnote.setWordWrap(True); s.addWidget(capnote)
         self.capture_status=label('No captures yet','muted'); self.capture_status.setWordWrap(True); s.addWidget(self.capture_status); s.addWidget(button('Open captures folder',lambda:win.open_captures(cam)))
-        self.enabled=QCheckBox('Enable this camera'); self.enabled.setChecked(c['enabled']); self.enabled.toggled.connect(self.enable); s.addWidget(self.enabled); s.addStretch(); self.event=label('No alerts yet','muted'); s.addWidget(self.event); s.addWidget(button('Remove camera',lambda:win.remove(cam)))
+        self.enabled=ToggleSwitch('Enable this camera'); self.enabled.setChecked(c['enabled']); self.enabled.toggled.connect(self.enable); s.addWidget(self.enabled); s.addStretch(); self.event=label('No alerts yet','muted'); s.addWidget(self.event); s.addWidget(button('Remove camera',lambda:win.remove(cam)))
         for control in (self.sens,self.interval,self.dur,self.cool,self.vol): control.valueChanged.connect(self.params)
         self.refresh_mode(); self.refresh_tuning(); self.params(); self.refresh_sound(); self.last_frame=None; self.zone_controls()
     def params(self,*_):
@@ -794,17 +828,85 @@ class CameraCard(QFrame):
         if f is self.last_frame: return
         self.last_frame=f; self.image.set_frame(f); self.sync_size()
 
+ALERT_POPOVER_MS=7000
+
+class AlertCameraCard(CameraCard):
+    """Clickable version of the dashboard card; no dragging or keyboard focus."""
+    def __init__(self,win,cam,activate):
+        super().__init__(win,cam)
+        self.activate_preview=activate
+        self.setAcceptDrops(False)
+        self.setToolTip('Click to open MotionPing')
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    def mouseMoveEvent(self,event):
+        event.accept()
+    def mouseReleaseEvent(self,event):
+        pressed=self.press_position is not None
+        self.press_position=None
+        if pressed and event.button()==Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.activate_preview(self.cam); event.accept(); return
+        event.ignore()
+
+class AlertPopover:
+    """One non-activating live camera card, sharing the existing decoded stream."""
+    def __init__(self,win):
+        self.win=win; self.card=None
+        self.timer=QTimer(win); self.timer.setSingleShot(True)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.timeout.connect(self.dismiss)
+    def show_camera(self,cam):
+        if self.card is None or self.card.cam is not cam:
+            self.dismiss()
+            card=AlertCameraCard(self.win,cam,self.open_camera)
+            card.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
+                                Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
+            card.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating,True)
+            card.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground,True)
+            card.setStyleSheet('QFrame#panel {background:#18232d;border:1px solid #40535f;border-radius:12px;}')
+            self.card=card
+        self.refresh()
+        if self.card is not None:
+            self.card.show()
+            self.timer.start(ALERT_POPOVER_MS)
+    def refresh(self):
+        card=self.card
+        if card is None: return
+        if (self.win.quitting or self.win.paused or not self.win.cfg.get('alert_popover',True)
+                or card.cam not in self.win.cameras or not card.cam.c['enabled']):
+            self.dismiss(); return
+        card.refresh()
+        card.status.setText('Motion detected'); card.status.setStyleSheet('color:#ffc15e')
+        card.sync_size()
+        card.layout().activate(); card.adjustSize()
+        tray_rect=self.win.tray.geometry()
+        screen=QApplication.screenAt(tray_rect.center()) if tray_rect.isValid() else None
+        screen=screen or QApplication.primaryScreen()
+        if screen is not None:
+            area=screen.availableGeometry()
+            card.move(max(area.left(),area.right()-card.width()-11),
+                      max(area.top(),area.bottom()-card.height()-11))
+    def open_camera(self,cam):
+        self.dismiss()
+        self.win.restore()
+        if cam in self.win.cameras: self.win.open_camera(cam)
+    def dismiss(self):
+        self.timer.stop()
+        if self.card is not None:
+            card=self.card; self.card=None; card.hide(); card.deleteLater()
+
 class Preferences(BackgroundDialog):
     def __init__(self,win):
         super().__init__(win); self.win=win; self.setWindowTitle('Settings'); self.setMinimumWidth(510); l=QVBoxLayout(self)
-        self.start=QCheckBox('Start with Windows (system tray only)'); self.start.setChecked(win.cfg['autostart']); l.addWidget(self.start)
-        self.zones=QCheckBox('Show detection zones on dashboard'); self.zones.setChecked(win.cfg.get('dashboard_zones',True)); l.addWidget(self.zones)
+        self.start=ToggleSwitch('Start with Windows (system tray only)'); self.start.setChecked(win.cfg['autostart']); l.addWidget(self.start)
+        self.zones=ToggleSwitch('Show detection zones on dashboard'); self.zones.setChecked(win.cfg.get('dashboard_zones',True)); l.addWidget(self.zones)
+        self.popover=ToggleSwitch('Show live camera preview on motion alerts'); self.popover.setChecked(win.cfg.get('alert_popover',True)); l.addWidget(self.popover)
         note=label('Configure media pausing individually in each camera’s alert sound settings. Closing the window keeps monitoring in the tray.','muted'); note.setWordWrap(True); l.addWidget(note)
         r=QHBoxLayout(); r.addStretch(); r.addWidget(button('Cancel',self.reject)); r.addWidget(button('Save',self.apply,True)); l.addLayout(r)
     def apply(self):
         try:
             self.win.set_startup(self.start.isChecked())
-            self.win.cfg.update(autostart=self.start.isChecked(),dashboard_zones=self.zones.isChecked()); self.win.save(); self.win.tray_start.setChecked(self.start.isChecked())
+            self.win.cfg.update(autostart=self.start.isChecked(),dashboard_zones=self.zones.isChecked(),alert_popover=self.popover.isChecked()); self.win.save(); self.win.tray_start.setChecked(self.start.isChecked())
+            if not self.popover.isChecked(): self.win.alert_popover.dismiss()
         except Exception: QMessageBox.warning(self,'Settings','Could not save settings.'); return
         self.accept()
 
@@ -867,6 +969,7 @@ class Window(QMainWindow):
         side=QVBoxLayout(self.sidebar); side.setContentsMargins(15,15,15,15); self.stack=QStackedWidget(); side.addWidget(self.stack,1); self.system_status=SystemStatus(self); self.stack.addWidget(self.system_status); self.system_status.refresh(time.monotonic()); QTimer.singleShot(0,lambda:self.resize_sidebar(False))
         QApplication.instance().installEventFilter(self)
         self.tray=QSystemTrayIcon(icon(tray=True),self); self.tray.setToolTip('MotionPing'); menu=QMenu(self); menu.setMinimumWidth(255); menu.addAction('Open MotionPing',self.restore); self.tray_pause=menu.addAction('Pause all',self.toggle_pause); menu.addSeparator(); self.tray_start=menu.addAction('Start with Windows'); self.tray_start.setCheckable(True); self.tray_start.setChecked(self.cfg['autostart']); self.tray_start.triggered.connect(self.toggle_tray_startup); self.tray_update=menu.addAction('Check for updates',self.tray_update_check); menu.addSeparator(); menu.addAction('Exit',self.quit); self.tray.setContextMenu(menu); self.tray.activated.connect(lambda reason:self.restore() if reason==QSystemTrayIcon.DoubleClick else None); self.tray.show()
+        self.alert_popover=AlertPopover(self)
         self.rebuild()
         # Monitoring is independent of whether the main window has ever been shown.
         self.monitor_timer=QTimer(self); self.monitor_timer.setInterval(70); self.monitor_timer.timeout.connect(self.monitor_tick)
@@ -889,6 +992,10 @@ class Window(QMainWindow):
         if any(c.c['enabled'] and c.stream is not None and c.c.get('detection_mode','all')!='all' for c in self.cameras):
             if (DATA/'models'/MODEL_NAME).is_file(): self.smart.ensure()
         self.refresh_tray_status()
+    def show_alert_popover(self,camera_id):
+        if self.quitting or self.paused or not self.cfg.get('alert_popover',True): return
+        cam=next((c for c in self.cameras if c.c['id']==camera_id and c.c['enabled'] and not c.demo),None)
+        if cam is not None and cam.frame is not None: self.alert_popover.show_camera(cam)
     def refresh_tray_status(self):
         enabled=sum(bool(c.c['enabled']) for c in self.cameras)
         live=sum(bool(c.c['enabled'] and c.live and not c.demo) for c in self.cameras)
@@ -1055,7 +1162,7 @@ class Window(QMainWindow):
         self.paused=not self.paused; set_tool_action(self.pausebtn,'play' if self.paused else 'pause','Resume all' if self.paused else 'Pause all')
         self.tray_pause.setText('Resume all' if self.paused else 'Pause all')
         for c in self.cameras: c.reset_detection()
-        if self.paused: self.alerts.queue.clear()
+        if self.paused: self.alerts.queue.clear(); self.alert_popover.dismiss()
     def update_check(self):
         if self.update_future: return
         self.tray_update.setEnabled(False); self.updatebtn.setEnabled(False); self.updatebtn.setToolTip('Checking…'); self.updatebtn.setAccessibleName('Checking…'); self.update_phase='check'; self.update_future=self.updates.check()
@@ -1101,6 +1208,7 @@ class Window(QMainWindow):
         if self.quitting: return
         self.update_tick()
         if self.quitting: return
+        self.alert_popover.refresh()
         if not self.isVisible(): return
         now=time.monotonic()
         if self.active_page:
@@ -1121,7 +1229,7 @@ class Window(QMainWindow):
         if not self.quitting and QSystemTrayIcon.isSystemTrayAvailable():
             if self.active_page and self.active_page.preview.edit: self.active_page.cancel_edit()
             self.hide(); event.ignore(); return
-        self.monitor_timer.stop(); self.dashboard_timer.stop(); self.alerts.close(); self.updates.close(); self.smart.close()
+        self.monitor_timer.stop(); self.dashboard_timer.stop(); self.alert_popover.dismiss(); self.alerts.close(); self.updates.close(); self.smart.close()
         for c in self.cameras: c.close()
         self.capture_writer.close(); self.tray.hide(); event.accept(); QApplication.quit()
 

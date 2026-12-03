@@ -20,6 +20,16 @@ class AlertPolicy(unittest.TestCase):
             self.assertNotIn('pause_media',cfg)
             self.assertEqual([c['pause_media'] for c in cfg['cameras']],[True,False])
             self.assertFalse(app.CAM_DEFAULT['pause_media'])
+    def test_preview_only_for_real_motion_sound(self):
+        a=app.Alerts.__new__(app.Alerts)
+        a.win=Mock(); a.audio=Mock(); a.player=Mock()
+        a.queue=deque(); a.current=None
+        cam=SimpleNamespace(c={'id':'gate','sound':'','volume':80,'pause_media':False})
+        a.enqueue(cam); a.current=a.queue.popleft(); a.start(0)
+        a.win.show_alert_popover.assert_not_called()
+        a.current=None
+        a.enqueue(cam,motion=True); a.current=a.queue.popleft(); a.start(1)
+        a.win.show_alert_popover.assert_called_once_with('gate')
     def test_mixed_camera_alert_queue(self):
         a=app.Alerts.__new__(app.Alerts)
         a.current=None; a.queue=deque(); a.phase='idle'; a.held=False
