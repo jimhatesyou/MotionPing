@@ -31,6 +31,35 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(app.dashboard_grid_min_width(),544)
         self.assertEqual(app.dashboard_window_min_width(),992)
         self.assertEqual(app.dashboard_window_min_width(280,16),1036)
+    def test_system_status_fits_both_cameras_on_first_show(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from PySide6.QtTest import QTest
+
+        with TemporaryDirectory() as td:
+            root=Path(td)
+            config=root/'settings.json'
+            config.write_text('{"cameras":[{"id":"dock","name":"Dock"},{"id":"gate","name":"Gate"}]}',encoding='utf8')
+            style=self.qt.styleSheet()
+            self.qt.setStyleSheet(app.STYLE)
+            with patch.object(app,'DATA',root), patch.object(app,'CFG',config):
+                win=app.Window()
+                try:
+                    win.resize(1100,1100)
+                    win.show()
+                    QTest.qWait(300)
+                    self.assertIs(win.stack.currentWidget(),win.system_status)
+                    self.assertEqual(win.sidebar.y(),win.home.y())
+                    self.assertEqual(win.sidebar.height(),win.sidebar.maximumHeight())
+                    self.assertLess(win.sidebar.height(),win.home.height())
+                    self.assertEqual(win.system_status.scroll.verticalScrollBar().maximum(),0)
+                finally:
+                    win.shutdown()
+                    win.hide()
+                    self.qt.removeEventFilter(win)
+                    win.deleteLater()
+                    self.qt.setStyleSheet(style)
     def test_card_width_is_orientation_independent(self):
         import numpy as np
         win=SimpleNamespace(cfg={'dashboard_zones':True})
