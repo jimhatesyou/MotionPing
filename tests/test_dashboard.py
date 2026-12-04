@@ -118,6 +118,22 @@ class Dashboard(unittest.TestCase):
             opened.assert_called_once_with(app.QUrl(url))
             self.assertFalse(link.hasFocus())
         host.close()
+    def test_settings_footer_opens_motionping_repository(self):
+        from unittest.mock import patch
+        from PySide6.QtTest import QTest
+        host=app.QWidget()
+        host.cfg={'autostart':False}
+        dialog=app.Preferences(host)
+        link=dialog.findChild(app.FooterLink)
+        dialog.show()
+        try:
+            self.assertIn('MotionPing on GitHub',link.text())
+            with patch.object(app.QDesktopServices,'openUrl',return_value=True) as opened:
+                QTest.mouseClick(link,app.Qt.LeftButton)
+                opened.assert_called_once_with(app.QUrl('https://github.com/jimhatesyou/MotionPing'))
+                self.assertTrue(dialog.isVisible())
+        finally:
+            dialog.close()
     def test_update_progress_and_failure(self):
         host=app.QWidget()
         dialog=app.UpdateProgress(host,'v1.0.7')

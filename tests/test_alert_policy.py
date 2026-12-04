@@ -1,6 +1,7 @@
 """Regression checks for independent camera media policies (no camera/audio needed)."""
 import json, tempfile, unittest
 from collections import deque
+from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -12,6 +13,35 @@ except ModuleNotFoundError as e:
 
 @unittest.skipIf(app is None, 'PySide6 required to import the application')
 class AlertPolicy(unittest.TestCase):
+    def test_short_vehicle_pass_alerts_only_after_required_motion_duration(self):
+        import numpy as np
+
+        def classify(frame):
+            future=Future()
+            rows,cols=np.nonzero(frame[:,:,0])
+            future.set_result([(cols.min()/400,rows.min()/200,(cols.max()+1)/400,(rows.max()+1)/200,2)] if cols.size else [])
+            return future
+
+        for duration, expected_alerts in ((.2,1),(1.5,0)):
+            with self.subTest(duration=duration), tempfile.TemporaryDirectory() as td, patch.object(app,'DATA',Path(td)):
+                win=Mock(paused=False,editing=False)
+                win.smart.status.return_value='Ready'
+                win.smart.submit.side_effect=classify
+                config=app.CAM_DEFAULT|{'id':'gate','name':'Gate','area':'full','detection_mode':'vehicles',
+                                        'sensitivity':85,'duration':duration,'detection_interval':.25}
+                cam=app.Camera(win,config)
+                cam.stream=Mock()
+                for i in range(25):
+                    now=i/10
+                    frame=np.zeros((200,400,3),np.uint8)
+                    if 5<=i<=11:
+                        x=30+(i-5)*15
+                        frame[95:150,x:x+85]=220
+                    cam.stream.snapshot.return_value=((frame,now),i,'Live',None)
+                    cam.tick(now)
+                self.assertEqual(win.alerts.enqueue.call_count,expected_alerts)
+                self.assertEqual(cam.count,expected_alerts)
+
     def test_migrate_global_setting_and_preserve_overrides(self):
         with tempfile.TemporaryDirectory() as td:
             path=Path(td)/'settings.json'

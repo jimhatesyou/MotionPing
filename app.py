@@ -14,7 +14,7 @@ from motion import MotionDetector, SmartService, SmartGate, SceneGuard, ObjectTr
 from stream import Stream, CaptureWriter, EventCapture, capture_folder, legacy_capture_folder, assign_capture_folder, normalize_clip_limit
 from media import MediaWorker
 from updates import UpdateClient, launch_installer
-from version import VERSION
+from version import DEFAULT_REPOSITORY, VERSION
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'MotionPing'
 DATA.mkdir(parents=True,exist_ok=True)
@@ -259,24 +259,29 @@ def button(text,fn,primary=False):
     if primary: b.setObjectName('primary')
     return b
 
-class StudioLink(QLabel):
+class FooterLink(QLabel):
     """Keep keyboard access to the website, but do not retain focus after activation."""
-    def __init__(self,parent=None):
-        super().__init__('<a href="https://buymeacoffee.com/jimhatesyou" style="color:#96a7b6;font-weight:600;text-decoration:none;">JIMHUB STUDIOS</a>',parent)
+    def __init__(self,text,url,description,parent=None):
+        super().__init__(f'<a href="{url}" style="color:#96a7b6;font-weight:600;text-decoration:none;">{text}</a>',parent)
         self.setObjectName('muted')
         self.setTextFormat(Qt.RichText)
         self.setTextInteractionFlags(Qt.LinksAccessibleByMouse|Qt.LinksAccessibleByKeyboard)
         self.setFocusPolicy(Qt.TabFocus)
         self.setOpenExternalLinks(False)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip('Support JIMHUB STUDIOS on Buy Me a Coffee (opens your browser)')
-        self.setAccessibleName('JIMHUB STUDIOS — support the developer')
+        self.setToolTip(f'{description} (opens your browser)')
+        self.setAccessibleName(description)
         self.linkActivated.connect(self.open_website)
     def open_website(self,url):
         self.clearFocus()
         QDesktopServices.openUrl(QUrl(url))
         # QLabel's internal text control finishes activation after the signal returns.
         QTimer.singleShot(0,self.clearFocus)
+
+class StudioLink(FooterLink):
+    def __init__(self,parent=None):
+        super().__init__('JIMHUB STUDIOS','https://buymeacoffee.com/jimhatesyou',
+                         'Support JIMHUB STUDIOS on Buy Me a Coffee',parent)
 
 def label(text,kind=''):
     l=QLabel(text); l.setTextFormat(Qt.PlainText); l.setObjectName(kind); return l
@@ -395,6 +400,7 @@ class Camera:
     def reset_detection(self):
         self.capture.finish()
         self.detector.reset(); self.smart_gate.reset(); self.scene_guard.reset(); self.tracker.reset(); self.next_infer=0.
+        self.smart_motion_ready=False
         if self.pending: self.pending[0].cancel(); self.pending=None
     def sync_capture_folder(self):
         # Finalize and wait for this camera's queued writes before renaming its directory.
@@ -456,7 +462,12 @@ class Camera:
         if mode!='all':
             fire=False; service=self.win.smart; service.ensure(); state=service.status()
             self.smart_gate.observe(self.active,now)
+            vehicle_mode=mode in ('vehicles','both')
+            if self.active:
+                self.smart_motion_ready=(self.detector.motion_since is not None
+                                         and now-self.detector.motion_since>=self.c['duration'])
             if self.smart_gate.quiet_since is not None and now-self.smart_gate.quiet_since>=1.5:
+                self.smart_motion_ready=False
                 self.tracker.reset()
                 if self.pending: self.pending[0].cancel(); self.pending=None
             if state!='Ready': self.status=state
@@ -471,14 +482,19 @@ class Camera:
                             self.scene_guard.hold(now); self.suppress_scene(now,frame); return
                         kinds=self.tracker.update(boxes,changed,zone,started)
                         if kinds is not None:
-                            fire=self.smart_gate.accept(mode,kinds,now,self.c['cooldown'])
+                            if not vehicle_mode or self.smart_motion_ready:
+                                fire=self.smart_gate.accept(mode,kinds,now,self.c['cooldown'])
                             if self.active: self.status='Vehicle' if 'vehicle' in kinds else 'Person' if 'person' in kinds else 'Unknown motion'
                 except Exception: self.status='AI error'; service.error=True
+            # Collect vehicle observations from motion onset so a short pass has
+            # enough frames to confirm a track. Duration still gates the alert.
             if (state=='Ready' and self.active and self.pending is None and not self.smart_gate.latched
-                    and now>=self.next_infer and self.detector.motion_since is not None
-                    and now-self.detector.motion_since>=self.c['duration'] and now-self.smart_gate.last_alert>=self.c['cooldown']):
+                    and now>=self.next_infer and (vehicle_mode or self.smart_motion_ready)
+                    and now-self.smart_gate.last_alert>=self.c['cooldown']):
                 future=service.submit(frame)
-                if future: self.pending=(future,now,self.detector.changed.copy(),self.detector.mask.copy()); self.next_infer=now+.35
+                if future:
+                    self.pending=(future,now,self.detector.changed.copy(),self.detector.mask.copy())
+                    self.next_infer=now+(.25 if vehicle_mode else .35)
         if not self.demo:
             self.capture.observe(frame,now,self.active,fire,self.c.get('capture_snapshot',False),self.c.get('capture_video',False),self.capture_folder(),self.c['name'],self.c.get('capture_seconds',10),self.c.get('capture_stop_on_quiet',True))
         if fire:
@@ -495,6 +511,7 @@ class Camera:
             self.capture.finish_event(now,allow_trailing=True)
             self.capture.observe(frame,now,False,False,self.c.get('capture_snapshot',False),self.c.get('capture_video',False),self.capture_folder(),self.c['name'],self.c.get('capture_seconds',10),self.c.get('capture_stop_on_quiet',True))
         self.detector.reset(); self.tracker.reset()
+        self.smart_motion_ready=False
         if self.pending: self.pending[0].cancel(); self.pending=None
         self.smart_gate.observe(False,now)
         self.active=False; self.score=0.; self.status='Stabilizing scene'
@@ -984,7 +1001,12 @@ class Preferences(BackgroundDialog):
         self.zones=ToggleSwitch('Show detection zones on dashboard'); self.zones.setChecked(win.cfg.get('dashboard_zones',True)); l.addWidget(self.zones)
         self.popover=ToggleSwitch('Show live camera preview on motion alerts'); self.popover.setChecked(win.cfg.get('alert_popover',True)); l.addWidget(self.popover)
         note=label('Configure media pausing individually in each camera’s alert sound settings. Closing the window keeps monitoring in the tray.','muted'); note.setWordWrap(True); l.addWidget(note)
-        r=QHBoxLayout(); r.addStretch(); r.addWidget(button('Cancel',self.reject)); r.addWidget(button('Save',self.apply,True)); l.addLayout(r)
+        footer=QHBoxLayout()
+        footer.addWidget(FooterLink('MotionPing on GitHub',f'https://github.com/{DEFAULT_REPOSITORY}',
+                                    'Open the MotionPing GitHub repository'))
+        footer.addStretch()
+        footer.addWidget(button('Cancel',self.reject)); footer.addWidget(button('Save',self.apply,True))
+        l.addLayout(footer)
     def apply(self):
         try:
             self.win.set_startup(self.start.isChecked())
