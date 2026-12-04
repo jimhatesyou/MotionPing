@@ -352,6 +352,9 @@ class UpdateProgress(BackgroundDialog):
     def handoff(self):
         self.stage.setText('Starting installer…'); self.transfer.setText('MotionPing is closing for installation')
         self.add_log('Launching verified update. Installation progress follows in Windows Setup.')
+    def finish_for_shutdown(self):
+        # A modal dialog that refuses Close can veto QApplication.quit().
+        self.busy=False; self.hide(); self.accept()
     def fail(self,error):
         self.busy=False; self.stage.setText('Update failed'); self.percent.setText('')
         self.progress.setRange(0,100); self.progress.setValue(0); self.transfer.setText('MotionPing remains installed')
@@ -1031,7 +1034,7 @@ class SystemStatus(QWidget):
 
 class Window(QMainWindow):
     def __init__(self):
-        super().__init__(); self.setWindowTitle(f'MotionPing  |  v{VERSION}'); self.setMinimumSize(dashboard_window_min_width(),650); self.resize(*DEFAULT_WINDOW_SIZE); self.setWindowIcon(icon()); self.cfg=load(); self.paused=False; self.quitting=False; self.cards=[]; self.pages={}; self.active_page=None; self.started=time.monotonic(); self.last_interaction=self.started; self.fade=None; self.height_animation=None; self.sidebar_target=None
+        super().__init__(); self.setWindowTitle(f'MotionPing  |  v{VERSION}'); self.setMinimumSize(dashboard_window_min_width(),650); self.resize(*DEFAULT_WINDOW_SIZE); self.setWindowIcon(icon()); self.cfg=load(); self.paused=False; self.quitting=False; self.shutdown_started=False; self.cards=[]; self.pages={}; self.active_page=None; self.started=time.monotonic(); self.last_interaction=self.started; self.fade=None; self.height_animation=None; self.sidebar_target=None
         self.capture_writer=CaptureWriter(); self.alerts=Alerts(self); self.smart=SmartService(DATA/'models'); self.updates=UpdateClient(); self.update_future=None; self.update_phase=''; self.update_dialog=None; self.update_events=SimpleQueue(); self.cameras=[Camera(self,c) for c in self.cfg['cameras']]
         root=BackgroundWidget(); self.setCentralWidget(root); l=QVBoxLayout(root); l.setContentsMargins(ROOT_HORIZONTAL_MARGIN,18,ROOT_HORIZONTAL_MARGIN,18); l.setSpacing(12)
         h=QHBoxLayout(); brand_icon=QLabel(); brand_icon.setPixmap(icon().pixmap(40,40)); brand_icon.setFixedSize(40,40); h.addWidget(brand_icon,0,Qt.AlignVCenter)
@@ -1323,14 +1326,30 @@ class Window(QMainWindow):
         self.resize_sidebar()
     def restore(self):
         self.showNormal(); self.raise_(); self.activateWindow(); self.refresh_dashboard()
-    def quit(self): self.quitting=True; self.close(); QApplication.quit()
+    def shutdown(self):
+        # Idempotent, explicit teardown. Do not let modal windows veto an update exit.
+        if self.shutdown_started: return
+        self.shutdown_started=True; self.quitting=True
+        self.monitor_timer.stop(); self.dashboard_timer.stop()
+        if self.update_dialog is not None: self.update_dialog.finish_for_shutdown()
+        self.alert_popover.dismiss()
+        # Finalize captures before shutting down their writer. Preserve saved settings.
+        for name,action in [('camera',c.close) for c in self.cameras]+[
+                ('alerts',self.alerts.close),('updater',self.updates.close),
+                ('AI',self.smart.close),('captures',self.capture_writer.close)]:
+            try: action()
+            except Exception: logging.exception('Error closing %s',name)
+        self.tray.hide()
+    def quit(self):
+        self.shutdown()
+        self.hide()
+        # exit() is deliberate: unlike quit(), it cannot be vetoed by a modal dialog.
+        QApplication.exit(0)
     def closeEvent(self,event):
         if not self.quitting and QSystemTrayIcon.isSystemTrayAvailable():
             if self.active_page and self.active_page.preview.edit: self.active_page.cancel_edit()
             self.hide(); event.ignore(); return
-        self.monitor_timer.stop(); self.dashboard_timer.stop(); self.alert_popover.dismiss(); self.alerts.close(); self.updates.close(); self.smart.close()
-        for c in self.cameras: c.close()
-        self.capture_writer.close(); self.tray.hide(); event.accept(); QApplication.quit()
+        self.shutdown(); event.accept(); QApplication.exit(0)
 
 
 # Original procedural contour artwork generated for the public release.
@@ -4330,10 +4349,22 @@ def main():
         return
     app=QApplication(sys.argv); app.setApplicationName('MotionPing'); app.setWindowIcon(icon()); app.setQuitOnLastWindowClosed(False); app.setStyleSheet(STYLE)
     lock=QLockFile(str(DATA/'instance.lock')); lock.setStaleLockTime(0)
-    if not lock.tryLock(100):
-        if '--tray' not in sys.argv: QMessageBox.information(None,'MotionPing','Already running. Open MotionPing from the system tray.')
+    # Installer restarts get a short grace period in case the previous lock is clearing.
+    if not lock.tryLock(5000 if '--updated' in sys.argv else 100):
+        if '--tray' not in sys.argv:
+            if lock.error()==QLockFile.LockError.LockFailedError:
+                QMessageBox.information(None,'MotionPing','Already running. Open MotionPing from the system tray.')
+            else: QMessageBox.warning(None,'MotionPing','Could not acquire the startup lock. Check access to the MotionPing data folder.')
         return
-    win=Window()
-    if '--tray' not in sys.argv or not QSystemTrayIcon.isSystemTrayAvailable(): win.show()
-    sys.exit(app.exec())
+    win=None
+    try:
+        win=Window()
+        if '--updated' in sys.argv or '--tray' not in sys.argv or not QSystemTrayIcon.isSystemTrayAvailable(): win.show()
+        code=app.exec()
+    finally:
+        try:
+            if win is not None: win.shutdown()
+        finally:
+            lock.unlock()
+    sys.exit(code)
 if __name__=='__main__': main()

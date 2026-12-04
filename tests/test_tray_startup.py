@@ -17,6 +17,40 @@ class TrayStartup(unittest.TestCase):
     def setUpClass(cls):
         cls.qt=app.QApplication.instance() or app.QApplication([])
 
+    def test_update_modal_cannot_block_shutdown_and_relaunch(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); config=root/'settings.json'
+            config.write_text(json.dumps({'autostart':False,'cameras':[]}),encoding='utf8')
+            lock=app.QLockFile(str(root/'instance.lock')); self.assertTrue(lock.tryLock(0))
+            old_quit=self.qt.quitOnLastWindowClosed(); self.qt.setQuitOnLastWindowClosed(False)
+            with patch.object(app,'DATA',root),patch.object(app,'CFG',config),patch.object(app,'Alerts',return_value=Mock()):
+                win=app.Window(); watchdog=app.QTimer(); watchdog.setSingleShot(True)
+                watchdog.timeout.connect(lambda:self.qt.exit(99))
+                try:
+                    win.show(); win.update_dialog=app.UpdateProgress(win,'v9.0.0'); win.update_dialog.show()
+                    self.qt.processEvents()
+                    self.assertTrue(win.update_dialog.busy); self.assertTrue(win.update_dialog.isVisible())
+                    win.update_dialog.handoff()
+                    app.QTimer.singleShot(0,win.quit); watchdog.start(3000)
+                    self.assertEqual(self.qt.exec(),0)
+                    self.assertFalse(win.update_dialog.busy); self.assertFalse(win.update_dialog.isVisible())
+                    self.assertFalse(win.monitor_timer.isActive()); self.assertFalse(win.dashboard_timer.isActive())
+                    self.assertFalse(win.tray.isVisible()); self.assertFalse(win.isVisible())
+                    win.shutdown(); win.alerts.close.assert_called_once()
+                finally:
+                    watchdog.stop(); win.shutdown(); win.hide()
+                    self.qt.removeEventFilter(win); win.deleteLater(); self.qt.processEvents()
+                    lock.unlock(); self.qt.setQuitOnLastWindowClosed(old_quit)
+                # The next instance can acquire the same lock and show its dashboard.
+                next_lock=app.QLockFile(str(root/'instance.lock')); self.assertTrue(next_lock.tryLock(0))
+                replacement=app.Window()
+                try:
+                    replacement.show(); self.qt.processEvents()
+                    self.assertTrue(replacement.isVisible()); self.assertTrue(replacement.monitor_timer.isActive())
+                finally:
+                    replacement.shutdown(); replacement.hide()
+                    self.qt.removeEventFilter(replacement); replacement.deleteLater(); self.qt.processEvents()
+                    next_lock.unlock()
     def test_hidden_window_monitors_and_alerts(self):
         import numpy as np
 

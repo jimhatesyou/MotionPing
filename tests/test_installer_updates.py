@@ -52,6 +52,20 @@ class InstallerUpdates(unittest.TestCase):
                     updates.prepare_installer('v1.0.7','https://example.com/test',hashlib.sha256(raw).hexdigest(),events.append)
             self.assertFalse(root.exists())
             self.assertFalse(any(e[0]=='ready' for e in events))
+    def test_installer_restart_uses_fresh_bootloader_environment(self):
+        import ctypes
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td); exe=root/'MotionPing_Setup_v9.0.0.exe'; exe.touch()
+            kernel=Mock()
+            with patch.object(ctypes,'windll',Mock(kernel32=kernel),create=True),patch.object(sys,'_MEIPASS',str(root),create=True),patch.object(updates.subprocess,'Popen') as launch:
+                updates.launch_installer(root,root/'update.log')
+            args=launch.call_args.args[0]
+            self.assertIn('/SILENT',args)
+            self.assertIn('/MOTIONPINGUPDATEPID='+str(updates.os.getpid()),args)
+            self.assertEqual(launch.call_args.kwargs['env']['PYINSTALLER_RESET_ENVIRONMENT'],'1')
+            self.assertEqual(launch.call_args.kwargs['cwd'],root)
+            self.assertEqual(kernel.SetDllDirectoryW.call_args_list[0].args,(None,))
     def test_reject_non_exe(self):
         raw=b'not exe'
         with tempfile.TemporaryDirectory() as td:

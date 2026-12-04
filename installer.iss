@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.0.6"
+  #define AppVersion "1.0.7"
 #endif
 [Setup]
 AppId={{CAAC4902-6F23-4F9F-9836-A90AC45BFA76}
@@ -36,7 +36,7 @@ Name: "{autodesktop}\MotionPing"; Filename: "{app}\MotionPing.exe"; Tasks: deskt
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "MotionPing"; Flags: uninsdeletevalue
 [Run]
 Filename: "{app}\MotionPing.exe"; Description: "Launch MotionPing"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\MotionPing.exe"; Flags: nowait skipifnotsilent; Check: IsUpdate
+Filename: "{app}\MotionPing.exe"; Parameters: "--updated"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: IsUpdate
 [Code]
 function OpenProcess(dwDesiredAccess: LongWord; bInheritHandle: Boolean; dwProcessId: LongWord): THandle;
   external 'OpenProcess@kernel32.dll stdcall';

@@ -118,7 +118,10 @@ def launch_installer(root,logpath):
     # Restore system DLL lookup for an external, non-frozen executable.
     kernel=ctypes.windll.kernel32
     kernel.SetDllDirectoryW(None)
-    try: subprocess.Popen(args,cwd=root)
+    # The installer and the relaunched application must not inherit the
+    # running frozen app's bootloader session.
+    env={**os.environ,'PYINSTALLER_RESET_ENVIRONMENT':'1'}
+    try: subprocess.Popen(args,cwd=root,env=env)
     finally: kernel.SetDllDirectoryW(str(sys._MEIPASS))
 
 class UpdateClient:
