@@ -52,34 +52,57 @@ def validate_archive(path,stage,tag):
     match=re.search(r"^VERSION\s*=\s*['\"]([^'\"]+)['\"]",(stage/'version.py').read_text(),re.M)
     if not match or version_tuple(match.group(1))!=version_tuple(tag): raise ValueError('Release version mismatch.')
 
-def prepare(release):
+def report(progress,phase,message='',received=0,total=0):
+    if progress is not None: progress((phase,message,received,total))
+
+def download_asset(url,target,limit,digest,progress=None):
+    report(progress,'connecting','Connecting to official GitHub release…')
+    req=urllib.request.Request(url,headers={'User-Agent':'MotionPing-Updater','Accept':'application/octet-stream'})
+    h=hashlib.sha256(); received=0
+    with urllib.request.urlopen(req,timeout=30) as response, target.open('wb') as out:
+        try: total=max(0,int(getattr(response,'headers',{}).get('Content-Length',0)))
+        except (TypeError,ValueError): total=0
+        if total>limit: raise ValueError('Release exceeds download limit.')
+        report(progress,'download','Downloading '+target.name,0,total)
+        while True:
+            block=response.read(1024*1024)
+            if not block: break
+            received+=len(block)
+            if received>limit: raise ValueError('Release exceeds download limit.')
+            h.update(block); out.write(block)
+            report(progress,'download','',received,total)
+        if total and received!=total: raise ValueError('Incomplete release download.')
+    report(progress,'verify',f'Download complete ({received/1048576:.1f} MiB). Verifying SHA-256…',received,total)
+    if h.hexdigest()!=digest: raise ValueError('Release checksum mismatch.')
+    report(progress,'verify','SHA-256 checksum verified.')
+
+def prepare(release,progress=None):
     tag,url,digest=release
     if getattr(sys,'frozen',False):
-        return prepare_installer(tag,url,digest)
-    raw=fetch(url,32*1024*1024)
-    if hashlib.sha256(raw).hexdigest()!=digest: raise ValueError('Release checksum mismatch.')
-    root=Path(tempfile.mkdtemp(prefix='MotionPing-update-')); archive=root/'release.zip'; archive.write_bytes(raw)
-    stage=root/'payload'; stage.mkdir(); validate_archive(archive,stage,tag)
-    return root
+        return prepare_installer(tag,url,digest,progress)
+    import shutil
+    root=Path(tempfile.mkdtemp(prefix='MotionPing-update-'))
+    try:
+        archive=root/'release.zip'
+        download_asset(url,archive,32*1024*1024,digest,progress)
+        report(progress,'verify','Extracting and validating update files…')
+        stage=root/'payload'; stage.mkdir(); validate_archive(archive,stage,tag)
+        report(progress,'ready','Package and version validated.')
+        return root
+    except Exception:
+        shutil.rmtree(root,ignore_errors=True)
+        raise
 
-def prepare_installer(tag,url,digest):
+def prepare_installer(tag,url,digest,progress=None):
     # Download to disk with a bounded size; never execute a partial or unverified file.
     import shutil
     root=Path(tempfile.mkdtemp(prefix='MotionPing-update-'))
     target=root/installer_name(tag)
     try:
-        req=urllib.request.Request(url,headers={'User-Agent':'MotionPing-Updater','Accept':'application/octet-stream'})
-        h=hashlib.sha256(); total=0
-        with urllib.request.urlopen(req,timeout=30) as response, target.open('wb') as out:
-            while True:
-                block=response.read(1024*1024)
-                if not block: break
-                total+=len(block)
-                if total>INSTALLER_LIMIT: raise ValueError('Installer exceeds download limit.')
-                h.update(block); out.write(block)
-        if h.hexdigest()!=digest: raise ValueError('Release checksum mismatch.')
+        download_asset(url,target,INSTALLER_LIMIT,digest,progress)
         with target.open('rb') as f:
             if f.read(2)!=b'MZ': raise ValueError('Release is not a Windows executable.')
+        report(progress,'ready','Windows installer validated.')
         return root
     except Exception:
         shutil.rmtree(root,ignore_errors=True)
@@ -89,7 +112,7 @@ def launch_installer(root,logpath):
     import ctypes
     installers=list(root.glob('MotionPing_Setup_v*.exe'))
     if len(installers)!=1: raise ValueError('Expected exactly one verified installer.')
-    args=[str(installers[0]),'/VERYSILENT','/NORESTART','/SP-',
+    args=[str(installers[0]),'/SILENT','/NORESTART','/SP-',
           '/MOTIONPINGUPDATEPID='+str(os.getpid()),'/DIR='+str(Path(sys.executable).parent),
           '/LOG='+str(logpath)]
     # Restore system DLL lookup for an external, non-frozen executable.
@@ -101,5 +124,5 @@ def launch_installer(root,logpath):
 class UpdateClient:
     def __init__(self): self.pool=ThreadPoolExecutor(max_workers=1)
     def check(self): return self.pool.submit(check)
-    def prepare(self,release): return self.pool.submit(prepare,release)
+    def prepare(self,release,progress=None): return self.pool.submit(prepare,release,progress)
     def close(self): self.pool.shutdown(wait=False,cancel_futures=True)

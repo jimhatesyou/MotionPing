@@ -28,6 +28,30 @@ class InstallerUpdates(unittest.TestCase):
             with patch.object(updates.tempfile,'mkdtemp',return_value=str(root)),patch.object(updates.urllib.request,'urlopen',return_value=io.BytesIO(raw)):
                 with self.assertRaisesRegex(ValueError,'checksum'): updates.prepare_installer('v1.0.1','https://example.com/test','0'*64)
                 self.assertFalse(root.exists())
+    def test_progress_reports_real_bytes_and_verification(self):
+        raw=b'MZ'+b'x'*(2*1048576)
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)/'update'; root.mkdir()
+            response=io.BytesIO(raw); response.headers={'Content-Length':str(len(raw))}
+            events=[]
+            with patch.object(updates.tempfile,'mkdtemp',return_value=str(root)),patch.object(updates.urllib.request,'urlopen',return_value=response):
+                updates.prepare_installer('v1.0.7','https://example.com/test',hashlib.sha256(raw).hexdigest(),events.append)
+            transfers=[e for e in events if e[0]=='download']
+            self.assertEqual([e[2] for e in transfers],[0,1048576,2097152,len(raw)])
+            self.assertTrue(all(e[3]==len(raw) for e in transfers))
+            self.assertEqual(events[-1][0],'ready')
+            self.assertTrue(any('checksum verified' in e[1] for e in events))
+    def test_incomplete_download_never_reports_ready(self):
+        raw=b'MZpartial'
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)/'update'; root.mkdir()
+            response=io.BytesIO(raw); response.headers={'Content-Length':str(len(raw)+1)}
+            events=[]
+            with patch.object(updates.tempfile,'mkdtemp',return_value=str(root)),patch.object(updates.urllib.request,'urlopen',return_value=response):
+                with self.assertRaisesRegex(ValueError,'Incomplete'):
+                    updates.prepare_installer('v1.0.7','https://example.com/test',hashlib.sha256(raw).hexdigest(),events.append)
+            self.assertFalse(root.exists())
+            self.assertFalse(any(e[0]=='ready' for e in events))
     def test_reject_non_exe(self):
         raw=b'not exe'
         with tempfile.TemporaryDirectory() as td:

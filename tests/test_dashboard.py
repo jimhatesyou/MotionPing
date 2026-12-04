@@ -118,6 +118,23 @@ class Dashboard(unittest.TestCase):
             opened.assert_called_once_with(app.QUrl(url))
             self.assertFalse(link.hasFocus())
         host.close()
+    def test_update_progress_and_failure(self):
+        host=app.QWidget()
+        dialog=app.UpdateProgress(host,'v1.0.7')
+        dialog.receive(('download','Downloading installer',50,100))
+        self.assertEqual(dialog.progress.value(),50)
+        self.assertEqual(dialog.percent.text(),'50%')
+        dialog.receive(('verify','Verifying SHA-256',100,100))
+        self.assertEqual(dialog.progress.maximum(),0)
+        dialog.receive(('ready','Windows installer validated.',0,0))
+        self.assertEqual(dialog.progress.value(),100)
+        self.assertIn('Windows installer validated.',dialog.log.toPlainText())
+        dialog.handoff()
+        self.assertIn('Launching verified update',dialog.log.toPlainText())
+        dialog.fail(ValueError('checksum mismatch'))
+        self.assertFalse(dialog.busy)
+        self.assertIn('ERROR: checksum mismatch',dialog.log.toPlainText())
+        dialog.close(); host.close()
     def test_icons(self):
         for tray in (True,False):
             i=app.icon(tray); self.assertFalse(i.isNull()); self.assertFalse(i.pixmap(16,16).isNull())

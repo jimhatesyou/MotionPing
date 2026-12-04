@@ -1,12 +1,13 @@
 import sys, os, json, time, base64, subprocess, ctypes, uuid, logging
 from pathlib import Path
 from collections import deque
+from queue import SimpleQueue, Empty
 from urllib.parse import urlsplit
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt,QTimer,QUrl,QPointF,QRectF,Signal,QLockFile,QSize,QByteArray,QEvent,QPropertyAnimation,QVariantAnimation,QEasingCurve,QMimeData
 from PySide6.QtGui import QImage,QPixmap,QPainter,QColor,QPen,QPolygonF,QIcon,QDrag,QCursor,QDesktopServices
-from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QFrame,QSlider,QCheckBox,QDoubleSpinBox,QSpinBox,QAbstractSpinBox,QLineEdit,QDialog,QFormLayout,QFileDialog,QMessageBox,QSystemTrayIcon,QMenu,QSizePolicy,QStackedWidget,QScrollArea,QRadioButton,QButtonGroup,QGraphicsOpacityEffect,QStyle,QStyleOptionSlider)
+from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QFrame,QSlider,QCheckBox,QDoubleSpinBox,QSpinBox,QAbstractSpinBox,QLineEdit,QDialog,QFormLayout,QFileDialog,QMessageBox,QSystemTrayIcon,QMenu,QSizePolicy,QStackedWidget,QScrollArea,QRadioButton,QButtonGroup,QGraphicsOpacityEffect,QStyle,QStyleOptionSlider,QProgressBar,QPlainTextEdit)
 from PySide6.QtMultimedia import QMediaPlayer,QAudioOutput
 from PySide6.QtSvg import QSvgRenderer
 from motion import MotionDetector, SmartService, SmartGate, SceneGuard, ObjectTracker, close_person, area_points, MODES, MODEL_NAME, DETECTION_INTERVALS, DEFAULT_INTERVAL, normalize_interval, apply_detection_preset, normalize_detection_settings, ConnectionStats, today_count, record_today, format_elapsed
@@ -300,6 +301,66 @@ class BackgroundWidget(QWidget):
 
 class BackgroundDialog(QDialog):
     def paintEvent(self,event): paint_background(self)
+
+class UpdateProgress(BackgroundDialog):
+    """Live download progress; worker events are delivered through a thread-safe queue."""
+    def __init__(self,win,tag):
+        super().__init__(win); self.setWindowTitle('Updating MotionPing'); self.setMinimumWidth(490)
+        self.busy=True; self.last_bucket=-1; self.setWindowModality(Qt.WindowModal)
+        layout=QVBoxLayout(self); layout.setContentsMargins(20,20,20,20); layout.setSpacing(10)
+        header=QHBoxLayout(); mark=QLabel(); mark.setPixmap(icon().pixmap(38,38)); header.addWidget(mark)
+        titles=QVBoxLayout(); titles.addWidget(label('Updating MotionPing','section')); titles.addWidget(label(f'v{VERSION}  →  {tag}','muted')); header.addLayout(titles,1); layout.addLayout(header)
+        row=QHBoxLayout(); self.stage=label('Preparing download…'); row.addWidget(self.stage,1); self.percent=label('','muted'); row.addWidget(self.percent); layout.addLayout(row)
+        self.progress=QProgressBar(); self.progress.setRange(0,0); self.progress.setTextVisible(False); self.progress.setFixedHeight(12)
+        self.progress.setStyleSheet('QProgressBar{background:#263541;border:0;border-radius:6px;} QProgressBar::chunk{background:#54c9a7;border-radius:6px;}')
+        layout.addWidget(self.progress)
+        self.transfer=label('Connecting to GitHub…','muted'); layout.addWidget(self.transfer)
+        layout.addWidget(label('Activity log','section'))
+        self.log=QPlainTextEdit(); self.log.setReadOnly(True); self.log.setMaximumBlockCount(300); self.log.setMinimumHeight(170)
+        self.log.setStyleSheet('QPlainTextEdit{background:#0d151d;color:#a6b4c1;border:1px solid #354655;border-radius:8px;padding:8px;font-family:Consolas;font-size:12px;}')
+        layout.addWidget(self.log)
+        self.note=label('Your camera settings and captures will be preserved. MotionPing will restart after installation.','muted'); self.note.setWordWrap(True); layout.addWidget(self.note)
+        self.close_button=button('Close',self.accept); self.close_button.hide()
+        layout.addWidget(self.close_button,0,Qt.AlignRight)
+        self.add_log('Update accepted. Preparing '+tag+'.')
+    def add_log(self,message):
+        if message: self.log.appendPlainText(f'[{time.strftime("%H:%M:%S")}] {message}')
+    def receive(self,event):
+        phase,message,received,total=event
+        if message: self.add_log(message)
+        if phase=='connecting':
+            self.stage.setText('Connecting to GitHub…')
+        elif phase=='download':
+            self.stage.setText('Downloading update')
+            if total>0:
+                value=min(100,received*100//total)
+                self.progress.setRange(0,100); self.progress.setValue(value); self.percent.setText(f'{value}%')
+                self.transfer.setText(f'{received/1048576:.1f} / {total/1048576:.1f} MiB')
+                bucket=value//10
+            else:
+                self.progress.setRange(0,0); self.percent.setText('')
+                self.transfer.setText(f'{received/1048576:.1f} MiB downloaded')
+                bucket=received//(5*1048576)
+            if bucket>self.last_bucket and received:
+                self.last_bucket=bucket; self.add_log(self.transfer.text())
+        elif phase=='verify':
+            self.stage.setText('Verifying update…'); self.progress.setRange(0,0); self.percent.setText('')
+            self.transfer.setText('Checking download integrity')
+        elif phase=='ready':
+            self.stage.setText('Ready to install'); self.progress.setRange(0,100); self.progress.setValue(100); self.percent.setText('100%')
+            self.transfer.setText('Download verified')
+    def handoff(self):
+        self.stage.setText('Starting installer…'); self.transfer.setText('MotionPing is closing for installation')
+        self.add_log('Launching verified update. Installation progress follows in Windows Setup.')
+    def fail(self,error):
+        self.busy=False; self.stage.setText('Update failed'); self.percent.setText('')
+        self.progress.setRange(0,100); self.progress.setValue(0); self.transfer.setText('MotionPing remains installed')
+        self.add_log('ERROR: '+str(error)); self.note.setText('Close this window and retry the update.'); self.close_button.show()
+    def reject(self):
+        if not self.busy: super().reject()
+    def closeEvent(self,event):
+        if self.busy: event.ignore()
+        else: super().closeEvent(event)
 
 class CameraDialog(BackgroundDialog):
     def __init__(self,win,c):
@@ -971,7 +1032,7 @@ class SystemStatus(QWidget):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle(f'MotionPing  |  v{VERSION}'); self.setMinimumSize(dashboard_window_min_width(),650); self.resize(*DEFAULT_WINDOW_SIZE); self.setWindowIcon(icon()); self.cfg=load(); self.paused=False; self.quitting=False; self.cards=[]; self.pages={}; self.active_page=None; self.started=time.monotonic(); self.last_interaction=self.started; self.fade=None; self.height_animation=None; self.sidebar_target=None
-        self.capture_writer=CaptureWriter(); self.alerts=Alerts(self); self.smart=SmartService(DATA/'models'); self.updates=UpdateClient(); self.update_future=None; self.update_phase=''; self.cameras=[Camera(self,c) for c in self.cfg['cameras']]
+        self.capture_writer=CaptureWriter(); self.alerts=Alerts(self); self.smart=SmartService(DATA/'models'); self.updates=UpdateClient(); self.update_future=None; self.update_phase=''; self.update_dialog=None; self.update_events=SimpleQueue(); self.cameras=[Camera(self,c) for c in self.cfg['cameras']]
         root=BackgroundWidget(); self.setCentralWidget(root); l=QVBoxLayout(root); l.setContentsMargins(ROOT_HORIZONTAL_MARGIN,18,ROOT_HORIZONTAL_MARGIN,18); l.setSpacing(12)
         h=QHBoxLayout(); brand_icon=QLabel(); brand_icon.setPixmap(icon().pixmap(40,40)); brand_icon.setFixedSize(40,40); h.addWidget(brand_icon,0,Qt.AlignVCenter)
         brand=QVBoxLayout(); brand.setSpacing(1); brand.addWidget(label('MotionPing','heading')); tagline=label('Your cameras. Your rules.'); tagline.setStyleSheet('color:#5ce0b6;font-size:12px;'); brand.addWidget(tagline); h.addLayout(brand); h.addStretch(); self.pausebtn=tool_button('pause','Pause all',self.toggle_pause); h.addWidget(self.pausebtn); self.capturesbtn=tool_button('captures','Open captures',lambda:self.open_captures()); h.addWidget(self.capturesbtn); self.updatebtn=tool_button('update','Check for updates',self.update_check); h.addWidget(self.updatebtn); h.addWidget(tool_button('settings','Settings',lambda:Preferences(self).exec())); l.addLayout(h)
@@ -1181,16 +1242,26 @@ class Window(QMainWindow):
         self.tray_pause.setText('Resume all' if self.paused else 'Pause all')
         for c in self.cameras: c.reset_detection()
         if self.paused: self.alerts.queue.clear(); self.alert_popover.dismiss()
+    def update_controls(self,busy,text='Check for updates'):
+        self.tray_update.setEnabled(not busy); self.updatebtn.setEnabled(not busy)
+        self.updatebtn.setToolTip(text); self.updatebtn.setAccessibleName(text)
     def update_check(self):
-        if self.update_future: return
-        self.tray_update.setEnabled(False); self.updatebtn.setEnabled(False); self.updatebtn.setToolTip('Checking…'); self.updatebtn.setAccessibleName('Checking…'); self.update_phase='check'; self.update_future=self.updates.check()
+        if self.update_future or (self.update_dialog is not None and self.update_dialog.isVisible()): return
+        self.update_controls(True,'Checking…'); self.update_phase='check'; self.update_future=self.updates.check()
+    def drain_update_events(self):
+        while True:
+            try: event=self.update_events.get_nowait()
+            except Empty: return
+            if self.update_dialog is not None: self.update_dialog.receive(event)
     def update_tick(self):
+        self.drain_update_events()
         if not self.update_future or not self.update_future.done(): return
-        f=self.update_future; self.update_future=None; self.tray_update.setEnabled(True); self.updatebtn.setEnabled(True); self.updatebtn.setToolTip('Check for updates'); self.updatebtn.setAccessibleName('Check for updates')
+        f=self.update_future; self.update_future=None
         try:
             result=f.result()
             if self.update_phase=='check':
-                if not result: QMessageBox.information(self,'Updates','You are on the latest stable version.'); return
+                if not result:
+                    self.update_controls(False); QMessageBox.information(self,'Updates','You are on the latest stable version.'); return
                 prompt=QMessageBox(self)
                 prompt.setWindowTitle('Update available')
                 prompt.setIcon(QMessageBox.Icon.Information)
@@ -1202,9 +1273,16 @@ class Window(QMainWindow):
                 later=prompt.addButton('Later',QMessageBox.ButtonRole.RejectRole)
                 prompt.setDefaultButton(later); prompt.setEscapeButton(later)
                 prompt.exec()
-                if prompt.clickedButton()!=install: return
-                self.tray_update.setEnabled(False); self.updatebtn.setEnabled(False); self.updatebtn.setToolTip('Downloading…'); self.updatebtn.setAccessibleName('Downloading…'); self.update_phase='download'; self.update_future=self.updates.prepare(result)
+                if prompt.clickedButton()!=install:
+                    self.update_controls(False); return
+                if self.update_dialog is not None: self.update_dialog.deleteLater()
+                self.update_dialog=UpdateProgress(self,result[0]); self.update_dialog.show()
+                self.update_events=SimpleQueue()
+                self.update_controls(True,'Downloading…'); self.update_phase='download'
+                self.update_future=self.updates.prepare(result,self.update_events.put)
             else:
+                self.drain_update_events()
+                self.update_dialog.handoff()
                 if getattr(sys,'frozen',False):
                     launch_installer(result,DATA/'update.log'); self.quit(); return
                 import shutil
@@ -1213,7 +1291,10 @@ class Window(QMainWindow):
                 if not (BASE/'.venv'/'Scripts'/'python.exe').exists(): raise RuntimeError('In-app updates require Setup.cmd installation.')
                 subprocess.Popen([str(exe),str(helper),str(BASE),str(result/'payload'),str(os.getpid()),str(DATA/'update.log')],cwd=result)
                 self.quit()
-        except Exception as e: QMessageBox.warning(self,'Update',str(e))
+        except Exception as e:
+            self.update_controls(False)
+            if self.update_phase=='download' and self.update_dialog is not None: self.update_dialog.fail(e)
+            else: QMessageBox.warning(self,'Update',str(e))
     def monitor_tick(self):
         # Keep decoding, detection, recordings, alerts and counters active in the tray.
         # Never gate this timer on window or widget visibility.
