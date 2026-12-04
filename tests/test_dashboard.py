@@ -104,6 +104,20 @@ class Dashboard(unittest.TestCase):
     def test_overlay_setting(self):
         win=SimpleNamespace(cfg={'dashboard_zones':True}); cam=SimpleNamespace(c={'name':'Test','zone':[[0,0],[1,0],[1,1]]},status='Monitoring',count=0,last_alert='',active=False,frame=None,demo=False,connection_stats=app.ConnectionStats())
         cam.points=lambda:cam.c['zone']; card=app.CameraCard(win,cam); card.refresh(); self.assertEqual(card.image.points,cam.c['zone']); win.cfg['dashboard_zones']=False; card.refresh(); self.assertEqual(card.image.points,[])
+    def test_studio_link_opens_and_releases_focus(self):
+        from unittest.mock import patch
+        from PySide6.QtTest import QTest
+        host=app.QWidget(); layout=app.QVBoxLayout(host)
+        link=app.StudioLink(); layout.addWidget(link)
+        host.show(); host.activateWindow(); link.setFocus(); self.qt.processEvents()
+        self.assertEqual(link.focusPolicy(),app.Qt.TabFocus)
+        self.assertFalse(link.openExternalLinks())
+        url='https://buymeacoffee.com/jimhatesyou'
+        with patch.object(app.QDesktopServices,'openUrl',return_value=True) as opened:
+            link.linkActivated.emit(url); QTest.qWait(20)
+            opened.assert_called_once_with(app.QUrl(url))
+            self.assertFalse(link.hasFocus())
+        host.close()
     def test_icons(self):
         for tray in (True,False):
             i=app.icon(tray); self.assertFalse(i.isNull()); self.assertFalse(i.pixmap(16,16).isNull())

@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 import cv2
 import numpy as np
 from PySide6.QtCore import Qt,QTimer,QUrl,QPointF,QRectF,Signal,QLockFile,QSize,QByteArray,QEvent,QPropertyAnimation,QVariantAnimation,QEasingCurve,QMimeData
-from PySide6.QtGui import QImage,QPixmap,QPainter,QColor,QPen,QPolygonF,QIcon,QDrag,QCursor
+from PySide6.QtGui import QImage,QPixmap,QPainter,QColor,QPen,QPolygonF,QIcon,QDrag,QCursor,QDesktopServices
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QPushButton,QFrame,QSlider,QCheckBox,QDoubleSpinBox,QSpinBox,QAbstractSpinBox,QLineEdit,QDialog,QFormLayout,QFileDialog,QMessageBox,QSystemTrayIcon,QMenu,QSizePolicy,QStackedWidget,QScrollArea,QRadioButton,QButtonGroup,QGraphicsOpacityEffect,QStyle,QStyleOptionSlider)
 from PySide6.QtMultimedia import QMediaPlayer,QAudioOutput
 from PySide6.QtSvg import QSvgRenderer
@@ -257,6 +257,25 @@ def button(text,fn,primary=False):
     b=QPushButton(text); b.clicked.connect(fn)
     if primary: b.setObjectName('primary')
     return b
+
+class StudioLink(QLabel):
+    """Keep keyboard access to the website, but do not retain focus after activation."""
+    def __init__(self,parent=None):
+        super().__init__('<a href="https://buymeacoffee.com/jimhatesyou" style="color:#96a7b6;font-weight:600;text-decoration:none;">JIMHUB STUDIOS</a>',parent)
+        self.setObjectName('muted')
+        self.setTextFormat(Qt.RichText)
+        self.setTextInteractionFlags(Qt.LinksAccessibleByMouse|Qt.LinksAccessibleByKeyboard)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setOpenExternalLinks(False)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip('Support JIMHUB STUDIOS on Buy Me a Coffee (opens your browser)')
+        self.setAccessibleName('JIMHUB STUDIOS — support the developer')
+        self.linkActivated.connect(self.open_website)
+    def open_website(self,url):
+        self.clearFocus()
+        QDesktopServices.openUrl(QUrl(url))
+        # QLabel's internal text control finishes activation after the signal returns.
+        QTimer.singleShot(0,self.clearFocus)
 
 def label(text,kind=''):
     l=QLabel(text); l.setTextFormat(Qt.PlainText); l.setObjectName(kind); return l
@@ -960,8 +979,7 @@ class Window(QMainWindow):
         self.notice_label=label('','muted'); self.notice_label.setWordWrap(True); self.notice_label.hide(); l.addWidget(self.notice_label)
         footer=QHBoxLayout(); footer.setSpacing(8)
         footer.addWidget(label('Local intelligence. Instant alerts.','muted')); footer.addStretch(1); footer.addWidget(label('Powered by','muted'))
-        self.studio_link=QLabel('<a href="https://buymeacoffee.com/jimhatesyou" style="color:#96a7b6;font-weight:600;text-decoration:none;">JIMHUB STUDIOS</a>')
-        self.studio_link.setObjectName('muted'); self.studio_link.setTextFormat(Qt.RichText); self.studio_link.setTextInteractionFlags(Qt.TextBrowserInteraction); self.studio_link.setOpenExternalLinks(True); self.studio_link.setCursor(Qt.PointingHandCursor); self.studio_link.setToolTip('Support JIMHUB STUDIOS on Buy Me a Coffee (opens your browser)'); self.studio_link.setAccessibleName('JIMHUB STUDIOS — support the developer'); footer.addWidget(self.studio_link)
+        self.studio_link=StudioLink(); footer.addWidget(self.studio_link)
         footer.addWidget(label('|','muted')); footer.addWidget(label(f'v{VERSION}','muted')); l.addLayout(footer)
         self.home=QWidget(); body.addWidget(self.home,1); d=QVBoxLayout(self.home); d.setContentsMargins(0,0,0,0); r=QHBoxLayout(); self.summary=label('Cameras','section'); r.addWidget(self.summary); r.addSpacing(8); r.addWidget(button('+ Add camera',self.add,True)); r.addStretch(); d.addLayout(r)
         self.scroll=QScrollArea(); self.scroll.setWidgetResizable(True); self.scroll.setFrameShape(QFrame.NoFrame); self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); d.addWidget(self.scroll,1); self.gridhost=QWidget(); self.scroll.setWidget(self.gridhost); self.scroll.viewport().setAutoFillBackground(False); self.grid=QVBoxLayout(self.gridhost); self.grid.setContentsMargins(0,0,0,0); self.grid.setAlignment(Qt.AlignTop); self.grid.setSpacing(12); self.row_signature=None
