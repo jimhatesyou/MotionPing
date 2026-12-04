@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.0.7"
+  #define AppVersion "1.0.8"
 #endif
 [Setup]
 AppId={{CAAC4902-6F23-4F9F-9836-A90AC45BFA76}
@@ -49,17 +49,25 @@ begin
   Result := StrToIntDef(ExpandConstant('{param:MOTIONPINGUPDATEPID|0}'), 0) > 0;
 end;
 function InitializeSetup(): Boolean;
-var Pid: Integer; H: THandle; Status: LongWord;
+var Pid, ErrorCode: Integer; H: THandle; Status: LongWord;
 begin
   Result := True;
   Pid := StrToIntDef(ExpandConstant('{param:MOTIONPINGUPDATEPID|0}'), 0);
   if Pid > 0 then begin
     H := OpenProcess($00100000, False, Pid);
-    if H <> 0 then begin
+    if H = 0 then begin
+      ErrorCode := DLLGetLastError;
+      { An exited process ID is invalid. Other errors leave its state unknown. }
+      Result := ErrorCode = 87;
+      if not Result then Log(Format('Cannot open MotionPing process %d (Windows error %d); installation cancelled.', [Pid, ErrorCode]));
+    end else begin
+      Log(Format('Waiting for MotionPing process %d to exit.', [Pid]));
       Status := WaitForSingleObject(H, 120000);
+      ErrorCode := DLLGetLastError;
       CloseHandle(H);
       Result := Status = 0;
-      if not Result then Log('MotionPing did not exit; installation cancelled.');
+      if Status = 258 then Log('MotionPing did not exit within 120 seconds; installation cancelled.')
+      else if not Result then Log(Format('Waiting for MotionPing failed (status %d, Windows error %d); installation cancelled.', [Integer(Status), ErrorCode]));
     end;
   end;
 end;

@@ -1,5 +1,7 @@
 """Motion-only detector; normalized polygon and timestamp-based alert gating."""
 from collections import deque
+from concurrent.futures import CancelledError
+from threading import Event
 import cv2
 import numpy as np
 
@@ -155,21 +157,25 @@ def moving_kinds(boxes, changed, zone):
     return kinds
 
 
-def model_file(folder):
+def model_file(folder, stop=None):
     folder=Path(folder); folder.mkdir(parents=True,exist_ok=True); path=folder/MODEL_NAME
     def digest(p):
         with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
     if path.exists() and digest(path)==MODEL_HASH: return path
     tmp=path.with_suffix('.part')
     try:
+        if stop is not None and stop.is_set(): raise CancelledError()
         with urllib.request.urlopen(MODEL_URL,timeout=25) as src, tmp.open('wb') as out:
             size=0
             while True:
-                chunk=src.read(1024*1024)
+                if stop is not None and stop.is_set(): raise CancelledError()
+                # Check for shutdown between socket reads, including a slow download.
+                chunk=src.read1(1024*1024)
                 if not chunk: break
                 size+=len(chunk)
                 if size>45*1024*1024: raise ValueError('Model exceeds expected size')
                 out.write(chunk)
+        if stop is not None and stop.is_set(): raise CancelledError()
         if digest(tmp)!=MODEL_HASH: raise ValueError('Model checksum mismatch')
         tmp.replace(path)
         return path
@@ -314,8 +320,10 @@ class SmartService:
     """One shared model, serialized CPU inference, at most one pending request per camera."""
     def __init__(self,folder):
         self.folder=Path(folder); self.pool=ThreadPoolExecutor(max_workers=1); self.model=None; self.loading=None; self.error=False
+        self.stop=Event()
     def _load(self):
-        self.model=ObjectModel(model_file(self.folder))
+        path=model_file(self.folder,self.stop)
+        if not self.stop.is_set(): self.model=ObjectModel(path)
     def ensure(self):
         if self.model is None and self.loading is None and not self.error: self.loading=self.pool.submit(self._load)
     def status(self):
@@ -329,7 +337,9 @@ class SmartService:
     def submit(self,frame):
         if self.status()!='Ready': return None
         return self.pool.submit(self.model.infer,frame)
-    def close(self): self.pool.shutdown(wait=False,cancel_futures=True)
+    def close(self):
+        self.stop.set()
+        self.pool.shutdown(wait=False,cancel_futures=True)
 
 
 class SmartGate:

@@ -1,5 +1,7 @@
 import unittest, tempfile, hashlib, io
+from concurrent.futures import CancelledError
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 import numpy as np
 import motion
@@ -45,6 +47,29 @@ class SmartTests(unittest.TestCase):
             path.unlink(); download.return_value=io.BytesIO(b'bad')
             with self.assertRaises(ValueError): motion.model_file(td)
             self.assertFalse(path.exists()); self.assertFalse(path.with_suffix('.part').exists())
+    def test_closing_smart_service_cancels_active_download(self):
+        reading=Event()
+        resume=Event()
+
+        class SlowDownload(io.BytesIO):
+            def read1(self, size):
+                reading.set()
+                if not resume.wait(5): raise TimeoutError('Test did not release download')
+                return super().read1(size)
+
+        with tempfile.TemporaryDirectory() as td, patch.object(motion.urllib.request,'urlopen',return_value=SlowDownload(b'partial model')):
+            service=motion.SmartService(td)
+            service.ensure()
+            try:
+                self.assertTrue(reading.wait(5))
+                service.close()
+                resume.set()
+                with self.assertRaises(CancelledError):
+                    service.loading.result(timeout=5)
+                self.assertEqual(list(Path(td).iterdir()),[])
+            finally:
+                resume.set()
+                service.close()
     def test_mock_model_decoding(self):
         from unittest.mock import Mock
         net=Mock(); raw=np.zeros((1,8400,85),np.float32); raw[0,0,:4]=[40,40,np.log(2),np.log(2)]; raw[0,0,4]=.9; raw[0,0,7]=.9; net.forward.return_value=raw

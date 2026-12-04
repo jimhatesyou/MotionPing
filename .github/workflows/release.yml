@@ -7,6 +7,7 @@ on:
         type: boolean
         default: false
   push:
+    branches: [main]
     tags: ['v*.*.*']
 permissions:
   contents: read
@@ -57,6 +58,11 @@ jobs:
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'Installed smoke test timed out' }
           if ($p.ExitCode -ne 0 -or !(Test-Path $marker)) { throw 'Installed smoke test failed' }
           Get-Content $marker
+      - name: Smoke test installed upgrade and dashboard relaunch
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/test-installed-upgrade.ps1
       - name: Generate checksums
         shell: pwsh
         run: |

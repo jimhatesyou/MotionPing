@@ -4360,6 +4360,13 @@ def main():
     try:
         win=Window()
         if '--updated' in sys.argv or '--tray' not in sys.argv or not QSystemTrayIcon.isSystemTrayAvailable(): win.show()
+        update_smoke_marker=os.environ.get('MOTIONPING_UPDATE_SMOKE_MARKER')
+        if '--updated' in sys.argv and update_smoke_marker:
+            def check_updated_dashboard():
+                if win.isVisible() and win.monitor_timer.isActive():
+                    Path(update_smoke_marker).write_text('OK '+VERSION,encoding='utf8')
+                win.quit()
+            QTimer.singleShot(0,check_updated_dashboard)
         code=app.exec()
     finally:
         try:
