@@ -28,6 +28,28 @@ class TrackingTests(unittest.TestCase):
             d=i*.006; b=self.truck
             results.append(self.observe([(b[0]-d,b[1]-d,b[2]+d,b[3]+d,7)],i*.5))
         self.assertIn({'vehicle'},results)
+    def test_vehicle_alert_matches_the_drawn_direction(self):
+        for dx,dy in ((.02,0),(-.02,0),(0,.02),(0,-.02),(.02,.02)):
+            with self.subTest(dx=dx,dy=dy):
+                tail=[.5,.5]; tip=[.5+5*dx,.5+5*dy]
+                accepted=ObjectTracker(); rejected=ObjectTracker()
+                for i in range(5):
+                    x=dx*i; y=dy*i
+                    box=(.3+x,.4+y,.55+x,.7+y,2)
+                    match=accepted.update([box],self.changed,self.zone,i*.4,[tail,tip])
+                    reverse=rejected.update([box],self.changed,self.zone,i*.4,[tip,tail])
+                    self.assertNotIn('vehicle',reverse or set())
+                self.assertEqual(match,{'vehicle'})
+    def test_direction_allows_up_to_45_degrees_on_either_side(self):
+        for degrees in (-46,-45,-44,44,45,46):
+            with self.subTest(degrees=degrees):
+                angle=np.deg2rad(degrees)
+                dx,dy=10*np.cos(angle)/400,10*np.sin(angle)/300
+                tracker=ObjectTracker()
+                for i in range(5):
+                    box=(.3+dx*i,.4+dy*i,.55+dx*i,.7+dy*i,2)
+                    result=tracker.update([box],self.changed,self.zone,i*.4,[[.2,.5],[.8,.5]])
+                self.assertEqual(result=={'vehicle'},abs(degrees)<=45)
     def test_pedestrian_occludes_parked_truck_then_clears(self):
         for i in range(6):
             x=.25+i*.035

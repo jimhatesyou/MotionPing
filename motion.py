@@ -1,6 +1,7 @@
 """Motion-only detector; normalized polygon and timestamp-based alert gating."""
 from collections import deque
 from concurrent.futures import CancelledError
+from math import sqrt
 from threading import Event
 import cv2
 import numpy as np
@@ -86,6 +87,19 @@ from concurrent.futures import ThreadPoolExecutor
 
 FULL_FRAME = [[0.,0.],[1.,0.],[1.,1.],[0.,1.]]
 MODES = ('all','vehicles','people','both','unknown')
+DIRECTION_MODES = ('vehicles','people','both')
+DIRECTION_MIN_COSINE = sqrt(.5)  # 45 degrees on either side of the arrow.
+
+def normalize_direction(arrow):
+    try:
+        points=np.asarray(arrow,dtype=float)
+    except (TypeError,ValueError):
+        return []
+    if (points.shape!=(2,2) or not np.isfinite(points).all()
+            or (points<0).any() or (points>1).any()
+            or np.linalg.norm(points[1]-points[0])<.03):
+        return []
+    return points.tolist()
 # Recommended starting points, not camera-specific calibration. Timing remains editable when unlocked.
 DETECTION_PRESETS = {
     'all': (65, .65, .4, 12),
@@ -277,7 +291,7 @@ class ObjectTracker:
         diag=max(np.hypot(a[2]-a[0],a[3]-a[1]),np.hypot(b[2]-b[0],b[3]-b[1]))
         if iou<.12 and (size<.4 or distance>.85*diag): return -1
         return iou+max(0,1-distance/max(diag,1e-9))*.25
-    def update(self,boxes,changed,zone,now):
+    def update(self,boxes,changed,zone,now,direction=None):
         """Return None until confirmed, a kind set for confirmed motion, or
         an empty set for repeatedly unclassified motion (unknown mode)."""
         if self.last is not None and (now<=self.last or now-self.last>3): self.reset()
@@ -291,6 +305,9 @@ class ObjectTracker:
             if score<0: break
             if i not in used and j not in matched: used.add(i); matched[j]=self.tracks[i]
         h,w=zone.shape; confirmed=set(); tracks=[]; candidate=False
+        if direction:
+            arrow=(np.asarray(direction[1])-direction[0])*[w,h]
+            heading=arrow/np.linalg.norm(arrow)
         for j,b in enumerate(visible):
             kind=_box_kind(b)
             evidence=kind in moving_kinds([b]+(people if kind=='vehicle' else []),changed,zone)
@@ -304,6 +321,10 @@ class ObjectTracker:
             diag=np.hypot((b[2]-b[0])*w,(b[3]-b[1])*h)
             threshold=max(2.5,.055*diag)
             if length<threshold: continue
+            if direction:
+                travel=displacement[:2]
+                forward=travel@heading
+                if forward<threshold or forward+1e-9<np.linalg.norm(travel)*DIRECTION_MIN_COSINE: continue
             projected=steps@ (displacement/length)
             if (projected>.35).sum()>=2 and projected.sum()>=.70*np.abs(projected).sum(): confirmed.add(kind)
         self.tracks=tracks

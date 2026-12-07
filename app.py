@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBo
 from PySide6.QtMultimedia import QMediaPlayer,QAudioOutput
 from PySide6.QtSvg import QSvgRenderer
 from motion import MotionDetector, SmartService, SmartGate, SceneGuard, ObjectTracker, close_person, area_points, MODES, MODEL_NAME, DETECTION_INTERVALS, DEFAULT_INTERVAL, normalize_interval, apply_detection_preset, normalize_detection_settings, ConnectionStats, today_count, record_today, format_elapsed
+from motion import DIRECTION_MODES, normalize_direction
 from stream import Stream, CaptureWriter, EventCapture, capture_folder, legacy_capture_folder, assign_capture_folder, normalize_clip_limit
 from media import MediaWorker
 from updates import UpdateClient, installer_is_running, launch_installer
@@ -81,10 +82,17 @@ def tool_button(name,tip,fn):
 class Preview(QWidget):
     changed=Signal(list)
     edit_requested=Signal()
+    direction_changed=Signal(list)
     def __init__(self):
         super().__init__(); self.setMinimumSize(320,400); self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Expanding)
         self.img=None; self.points=[]; self.edit=False; self.active=False; self.old=[]; self.rect=QRectF(); self.setMouseTracking(True); self.hover=None
         self.full=False; self.closed=False; self.drag_index=None; self.press_pos=None; self.dragged=False
+        self.direction=[]; self.drawing_direction=False; self.direction_draft=[]
+    def set_direction_editor(self,enabled):
+        self.drawing_direction=enabled; self.direction_draft=[]
+        if enabled: self.setCursor(Qt.CrossCursor)
+        else: self.unsetCursor()
+        self.update()
     def set_frame(self,frame):
         if frame is None: self.img=None
         else:
@@ -116,6 +124,11 @@ class Preview(QWidget):
         i=min(range(len(distances)),key=distances.__getitem__)
         return i if distances[i]<=12 else None
     def mousePressEvent(self,e):
+        if self.drawing_direction:
+            if self.img is not None and e.button()==Qt.LeftButton:
+                point=self.norm(e.position())
+                if point is not None: self.direction_draft=[point,point]
+            return
         if self.img is None or (self.full and not self.edit): return
         if e.button()==Qt.RightButton and self.edit:
             self.reset_pointer()
@@ -139,6 +152,10 @@ class Preview(QWidget):
         if q is not None: self.points[self.drag_index]=q
     def mouseMoveEvent(self,e):
         if self.img is None: return
+        if self.drawing_direction:
+            if self.direction_draft:
+                self.direction_draft[1]=self.norm(e.position(),clamp=True); self.update()
+            return
         if self.drag_index is not None:
             self.move_handle(e.position()); self.update(); return
         i=self.hit(e.position())
@@ -148,6 +165,14 @@ class Preview(QWidget):
         if self.edit:
             self.hover=self.points[0] if i==0 and len(self.points)>=3 and not self.closed else self.norm(e.position()); self.update()
     def mouseReleaseEvent(self,e):
+        if self.drawing_direction:
+            if e.button()==Qt.LeftButton and self.direction_draft:
+                self.direction_draft[1]=self.norm(e.position(),clamp=True)
+                arrow=normalize_direction(self.direction_draft)
+                self.direction_draft=[]
+                if arrow: self.direction_changed.emit(arrow)
+                self.update()
+            return
         if e.button()!=Qt.LeftButton or self.drag_index is None: return
         self.move_handle(e.position())
         if not self.dragged and self.drag_index==0 and not self.closed and len(self.points)>=3:
@@ -173,6 +198,15 @@ class Preview(QWidget):
             p.setPen(QPen(c,2)); p.setBrush(c); p.drawEllipse(point,5 if self.edit else 3.5,5 if self.edit else 3.5)
             if self.edit and not closed and i==0 and len(ps)>=3:
                 p.setBrush(Qt.NoBrush); p.drawEllipse(point,9,9)
+        arrow=self.direction_draft or self.direction
+        if arrow:
+            start,tip=map(self.screen,arrow)
+            delta=tip-start; length=np.hypot(delta.x(),delta.y())
+            if length>=1:
+                unit=delta/float(length); wing=QPointF(-unit.y(),unit.x())*6
+                base=tip-unit*13
+                p.setPen(QPen(QColor('#5ce0b6'),3)); p.drawLine(start,tip)
+                p.drawPolyline(QPolygonF([base+wing,tip,base-wing]))
         p.end()
 
 STYLE='''QWidget {background:transparent;color:#e0e7ee;font-family:"Segoe UI";font-size:13px;} QMainWindow{background:#101820;} QLabel#heading{font-size:25px;font-weight:650;} QLabel#section{font-size:17px;font-weight:600;} QLabel#muted{color:#96a7b6;font-size:12px;} QLabel#metric{font-size:24px;font-weight:650;color:#5ce0b6;} QFrame#panel{background:rgba(24,35,45,210);border:1px solid #2c3b48;border-radius:12px;} QFrame#panel QLabel,QFrame#panel QCheckBox {background:transparent;} QFrame#panel[selected="true"]{border:1px solid #5ce0b6;} QFrame#panel[dropTarget="true"]{border:1px solid #5ce0b6;background:rgba(42,78,76,230); } QFrame#sidebar{background:rgba(24,35,45,224);border:1px solid #40535f;border-radius:12px;} QFrame#statusCard{background:rgba(10,17,23,125);border:1px solid #354655;border-radius:8px;} QScrollArea,QStackedWidget{background:transparent;border:0;} QPushButton {background:#253340;border:1px solid #354655;border-radius:6px;padding:8px 12px;} QPushButton:hover{background:#344858;} QPushButton#toolbarButton{padding:0;border-radius:8px;} QPushButton#toolbarButton:hover{border-color:#5ce0b6;background:#304450;} QPushButton#toolbarButton:pressed{background:#426658;} QPushButton#toolbarButton:disabled{background:#18232d;border-color:#2c3b48;} QPushButton#toolbarButton:focus{border-color:#5ce0b6;} QPushButton#primary{background:#54c9a7;color:#102822;border:0;font-weight:650;} QPushButton#primary:hover{background:#78dfc1;} QLineEdit,QSpinBox,QDoubleSpinBox{background:#0d151d;border:1px solid #354655;border-radius:5px;padding:6px;selection-background-color:#357b69;} QWidget#stepper{background:transparent;} QSpinBox#stepperValue,QDoubleSpinBox#stepperValue{padding:3px 2px;border:1px solid #354655;border-radius:6px;} QSpinBox#stepperValue:focus,QDoubleSpinBox#stepperValue:focus{border-color:#5ce0b6;} QPushButton#stepperButton{background:#253340;border:1px solid #354655;border-radius:6px;padding:0;font-size:18px;font-weight:500;} QPushButton#stepperButton:hover{background:#344858;border-color:#5ce0b6;} QPushButton#stepperButton:pressed{background:#426658;} QPushButton#stepperButton:disabled{background:#18232d;color:#657583;border-color:#2c3b48;} 
@@ -221,6 +255,8 @@ def load():
     # Preserve the old global setting for existing cameras only. Explicit per-camera values win.
     old_pause=bool(cfg.pop('pause_media',False))
     cfg['cameras']=[normalize_detection_settings(CAM_DEFAULT|{'pause_media':old_pause}|c) for c in cfg['cameras']]
+    for camera in cfg['cameras']:
+        camera['direction']=normalize_direction(camera.get('direction'))
     return cfg
 
 class ToggleSwitch(QCheckBox):
@@ -480,7 +516,8 @@ class Camera:
                     if now-started<=3 and (self.active or (self.smart_gate.quiet_since is not None and now-self.smart_gate.quiet_since<1.5)):
                         if close_person(boxes) and mode=='vehicles':
                             self.scene_guard.hold(now); self.suppress_scene(now,frame); return
-                        kinds=self.tracker.update(boxes,changed,zone,started)
+                        direction=self.c.get('direction') if mode in DIRECTION_MODES else None
+                        kinds=self.tracker.update(boxes,changed,zone,started,direction)
                         if kinds is not None:
                             if not vehicle_mode or self.smart_motion_ready:
                                 fire=self.smart_gate.accept(mode,kinds,now,self.c['cooldown'])
@@ -636,6 +673,13 @@ class CameraPage(QWidget):
         self.preview=Preview(); self.preview.setMinimumSize(180,260); self.preview.setMaximumHeight(340); self.preview.points=c['zone'][:]; self.preview.full=cam.area()=='full'; self.preview.changed.connect(self.save_zone); self.preview.edit_requested.connect(self.edit); s.addWidget(self.preview)
         r=QHBoxLayout(); self.draw=button('Edit zone' if c['zone'] else 'Draw zone',self.edit); r.addWidget(self.draw); self.cancel=button('Cancel',self.cancel_edit); self.cancel.hide(); r.addWidget(self.cancel); self.redraw=button('Redraw',self.redraw_zone); self.redraw.hide(); r.addWidget(self.redraw); self.full=button('Full frame',self.select_full); r.addWidget(self.full); self.clear=button('Clear zone',self.clear_zone); r.addWidget(self.clear); s.addLayout(r)
         self.hint=label('Draw a boundary around the area you want to monitor.','muted'); self.hint.setWordWrap(True); s.addWidget(self.hint)
+        self.direction_controls=QWidget(); direction_row=QHBoxLayout(self.direction_controls)
+        direction_row.setContentsMargins(0,0,0,0)
+        self.draw_direction=button('Draw direction',self.toggle_direction)
+        self.clear_direction=button('Any direction',lambda:self.save_direction([]))
+        direction_row.addWidget(self.draw_direction); direction_row.addWidget(self.clear_direction); direction_row.addStretch()
+        s.addWidget(self.direction_controls)
+        self.preview.direction_changed.connect(self.save_direction)
         s.addWidget(label('Detection mode','section')); self.mode_group=QButtonGroup(self); self.mode_buttons={}; self.mode_icons={}
         descriptions=[('all','All motion','Any movement, without AI.'),('vehicles','Vehicles only','Ignore people and unknown motion.'),('people','People only','Ignore vehicles and unknown motion.'),('both','Vehicles & people','Ignore unclassified movement.'),('unknown','Unknown motion','No recognized moving person or vehicle.')]
         for mode,title,desc in descriptions:
@@ -708,6 +752,7 @@ class CameraPage(QWidget):
         mode=self.cam.c.get('detection_mode','all'); mode=mode if mode in MODES else 'all'
         for key,radio in self.mode_buttons.items():
             radio.setChecked(key==mode); radio.setIcon(toolbar_icon(key,'#5ce0b6' if key==mode else '#96a7b6'))
+        self.refresh_direction()
         self.refresh_ai_status()
     def refresh_ai_status(self):
         mode=self.cam.c.get('detection_mode','all'); state=self.win.smart.status() if mode!='all' else 'Disabled'
@@ -734,6 +779,27 @@ class CameraPage(QWidget):
         self.full.setVisible(not editing); self.full.setEnabled(not self.preview.full); self.preview.update()
         self.cancel.setVisible(editing); self.redraw.setVisible(editing); self.clear.setVisible(not editing); self.clear.setEnabled(not self.preview.full and bool(self.preview.points))
         self.hint.setText('Click the first dot to close the shape. Drag dots to adjust. Right-click to undo. Save when done.' if editing else 'Full frame selected. Custom zone is preserved.' if self.preview.full else 'Drag a dot or click Edit zone to adjust the boundary.' if self.preview.points else 'Draw a boundary around the area you want to monitor.')
+        self.refresh_direction()
+    def refresh_direction(self):
+        available=self.cam.c.get('detection_mode') in DIRECTION_MODES and not self.cam.demo
+        self.direction_controls.setVisible(available and not self.preview.edit)
+        if not available or self.preview.edit: self.preview.set_direction_editor(False)
+        self.preview.direction=self.cam.c.get('direction',[]) if available else []
+        self.draw_direction.setText('Cancel arrow' if self.preview.drawing_direction else 'Redraw direction' if self.preview.direction else 'Draw direction')
+        self.clear_direction.setEnabled(bool(self.preview.direction))
+        if self.preview.drawing_direction: self.hint.setText('Drag in the direction of travel. Alerts allow up to 45° on either side.')
+        self.preview.update()
+    def toggle_direction(self):
+        if self.preview.img is None:
+            QMessageBox.information(self,'Direction','Connect a camera first.'); return
+        self.preview.set_direction_editor(not self.preview.drawing_direction)
+        self.zone_controls()
+    def save_direction(self,arrow):
+        self.cam.c['direction']=arrow
+        self.preview.set_direction_editor(False)
+        self.cam.reset_detection()
+        self.win.save()
+        self.zone_controls()
     def edit(self):
         if self.preview.edit:
             if not self.preview.finish(): QMessageBox.information(self,'Zone','Select at least three corners enclosing a visible area.'); return
@@ -745,6 +811,7 @@ class CameraPage(QWidget):
     def cancel_edit(self):
         was_editing=self.preview.edit or self.cam.editing
         if self.preview.edit: self.preview.cancel()
+        self.preview.set_direction_editor(False)
         self.cam.editing=False
         if was_editing: self.cam.reset_detection()
         self.zone_controls()

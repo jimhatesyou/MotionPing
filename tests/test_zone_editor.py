@@ -38,5 +38,18 @@ class ZoneEditor(unittest.TestCase):
         self.p.cancel(); self.assertEqual(self.p.points,original)
     def test_redraw_and_cancel(self):
         self.draw(); self.click(80,80); self.p.finish(); original=[q[:] for q in self.p.points]; self.p.start_edit(); self.p.redraw(); self.assertFalse(self.p.closed); self.assertEqual(self.p.points,[]); self.p.cancel(); self.assertEqual(self.p.points,original)
+    def test_drag_direction_arrow_on_full_frame(self):
+        self.p.cancel()
+        self.p.full=True
+        arrows=[]
+        self.p.direction_changed.connect(arrows.append)
+        self.p.set_direction_editor(True)
+        self.click(200,200)
+        self.assertEqual(arrows,[])
+        self.drag(320,200,80,200)
+        self.assertEqual(arrows,[[[.8,.5],[.2,.5]]])
+        self.assertEqual(self.p.points,[])
+        self.p.direction=arrows[0]; self.p.set_direction_editor(False)
+        self.assertFalse(self.p.grab().isNull())
     def test_drag_closed_and_save(self):
         self.draw(); self.click(80,80); self.drag(320,320,290,270); self.assertTrue(self.p.closed); self.assertEqual(len(self.p.points),4); self.assertAlmostEqual(self.p.points[2][0],.725,places=2); self.assertTrue(self.p.finish())
