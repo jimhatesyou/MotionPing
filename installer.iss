@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "1.0.10"
+  #define AppVersion "1.0.11"
 #endif
 [Setup]
 AppId={{CAAC4902-6F23-4F9F-9836-A90AC45BFA76}
@@ -22,6 +22,7 @@ UninstallDisplayIcon={app}\MotionPing.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupMutex=MotionPing.Setup.CAAC4902-6F23-4F9F-9836-A90AC45BFA76
 CloseApplications=yes
 RestartApplications=no
 DisableStartupPrompt=yes
@@ -35,7 +36,7 @@ Name: "{autodesktop}\MotionPing"; Filename: "{app}\MotionPing.exe"; Tasks: deskt
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "MotionPing"; Flags: uninsdeletevalue
 [Run]
-Filename: "{app}\MotionPing.exe"; Description: "Launch MotionPing"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\MotionPing.exe"; Parameters: "--installed"; Description: "Launch MotionPing"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\MotionPing.exe"; Parameters: "--updated"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: IsUpdate
 [Code]
 function OpenProcess(dwDesiredAccess: LongWord; bInheritHandle: Boolean; dwProcessId: LongWord): THandle;

@@ -4,6 +4,25 @@ from unittest.mock import patch
 import updates
 
 class InstallerUpdates(unittest.TestCase):
+    @unittest.skipUnless(sys.platform=='win32','requires Windows mutexes')
+    def test_detects_active_installer_until_mutex_closes(self):
+        import ctypes
+        from ctypes import wintypes
+        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+        kernel.CreateMutexW.argtypes=(wintypes.LPVOID,wintypes.BOOL,wintypes.LPCWSTR)
+        kernel.CreateMutexW.restype=wintypes.HANDLE
+        kernel.CloseHandle.argtypes=(wintypes.HANDLE,)
+        kernel.CloseHandle.restype=wintypes.BOOL
+        with patch.object(updates,'INSTALLER_MUTEX',updates.INSTALLER_MUTEX+'.test'):
+            self.assertFalse(updates.installer_is_running())
+            handle=kernel.CreateMutexW(None,False,updates.INSTALLER_MUTEX)
+            self.assertTrue(handle)
+            try:
+                self.assertTrue(updates.installer_is_running())
+            finally:
+                kernel.CloseHandle(handle)
+            self.assertFalse(updates.installer_is_running())
+
     def test_assets_by_installation_type(self):
         digest='sha256:'+'0'*64
         url='https://github.com/jimhatesyou/MotionPing/releases/download/v1.0.1/'

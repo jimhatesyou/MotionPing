@@ -1,5 +1,5 @@
 """Regression: decoded frames and motion alerts must progress without showing the window."""
-import json, os, tempfile, time, unittest
+import json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -16,6 +16,63 @@ class TrayStartup(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.qt=app.QApplication.instance() or app.QApplication([])
+
+    def test_installer_handoff_exits_process_with_stalled_ai(self):
+        with tempfile.TemporaryDirectory() as td:
+            script=r"""
+import sys, time
+from concurrent.futures import Future
+from threading import Event
+from unittest.mock import patch
+import app
+
+make_window=app.Window
+def window_with_pending_update():
+    win=make_window()
+    started=Event()
+    stalled=Event()
+    installer_launched=Event()
+
+    def infer():
+        started.set()
+        stalled.wait()
+
+    def finish_capture():
+        assert installer_launched.wait(5)
+        time.sleep(.2)
+        (app.DATA/'capture-finished').touch()
+
+    win.smart.pool.submit(infer)
+    assert started.wait(5)
+    win.capture_writer.submit(finish_capture)
+    win.update_dialog=app.UpdateProgress(win,'v9.0.0')
+    win.update_dialog.show()
+    win.update_phase='download'
+    win.update_future=Future()
+    win.update_future.set_result(app.DATA)
+
+    def handoff():
+        def launch_installer(*_):
+            (app.DATA/'installer-started').touch()
+            installer_launched.set()
+        with patch.object(sys,'frozen',True,create=True), patch.object(app,'launch_installer') as launch:
+            launch.side_effect=launch_installer
+            win.update_tick()
+
+    app.QTimer.singleShot(0,handoff)
+    return win
+
+with patch.object(app,'Window',side_effect=window_with_pending_update), patch.object(app,'installer_is_running',return_value=False):
+    app.main()
+"""
+            result=subprocess.run([sys.executable,'-c',script],cwd=app.BASE,
+                                  env={**os.environ,'LOCALAPPDATA':td},
+                                  capture_output=True,text=True,timeout=15)
+            self.assertEqual(result.returncode,0,result.stderr)
+            data=Path(td)/'MotionPing'
+            self.assertTrue((data/'installer-started').is_file())
+            self.assertTrue((data/'capture-finished').is_file())
+            self.assertFalse((data/'instance.lock').exists())
 
     def test_update_modal_cannot_block_shutdown_and_relaunch(self):
         with tempfile.TemporaryDirectory() as td:

@@ -5,6 +5,23 @@ from concurrent.futures import ThreadPoolExecutor
 from version import VERSION, DEFAULT_REPOSITORY
 ASSET='MotionPing.zip'
 INSTALLER_LIMIT=600*1024*1024
+# Keep in sync with SetupMutex in installer.iss.
+INSTALLER_MUTEX='MotionPing.Setup.CAAC4902-6F23-4F9F-9836-A90AC45BFA76'
+
+def installer_is_running():
+    if sys.platform!='win32': return False
+    import ctypes
+    from ctypes import wintypes
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.OpenMutexW.argtypes=(wintypes.DWORD,wintypes.BOOL,wintypes.LPCWSTR)
+    kernel.OpenMutexW.restype=wintypes.HANDLE
+    kernel.CloseHandle.argtypes=(wintypes.HANDLE,)
+    kernel.CloseHandle.restype=wintypes.BOOL
+    handle=kernel.OpenMutexW(0x00100000,False,INSTALLER_MUTEX)
+    if not handle:
+        return ctypes.get_last_error()==5  # Setup may be running with different privileges.
+    kernel.CloseHandle(handle)
+    return True
 
 def installer_name(tag):
     return 'MotionPing_Setup_v'+'.'.join(map(str,version_tuple(tag)))+'.exe'

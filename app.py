@@ -13,7 +13,7 @@ from PySide6.QtSvg import QSvgRenderer
 from motion import MotionDetector, SmartService, SmartGate, SceneGuard, ObjectTracker, close_person, area_points, MODES, MODEL_NAME, DETECTION_INTERVALS, DEFAULT_INTERVAL, normalize_interval, apply_detection_preset, normalize_detection_settings, ConnectionStats, today_count, record_today, format_elapsed
 from stream import Stream, CaptureWriter, EventCapture, capture_folder, legacy_capture_folder, assign_capture_folder, normalize_clip_limit
 from media import MediaWorker
-from updates import UpdateClient, launch_installer
+from updates import UpdateClient, installer_is_running, launch_installer
 from version import DEFAULT_REPOSITORY, VERSION
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'MotionPing'
@@ -1058,6 +1058,7 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle(f'MotionPing  |  v{VERSION}'); self.setMinimumSize(dashboard_window_min_width(),650); self.resize(*DEFAULT_WINDOW_SIZE); self.setWindowIcon(icon()); self.cfg=load(); self.paused=False; self.quitting=False; self.shutdown_started=False; self.cards=[]; self.pages={}; self.active_page=None; self.started=time.monotonic(); self.last_interaction=self.started; self.fade=None; self.height_animation=None; self.sidebar_target=None
         self.capture_writer=CaptureWriter(); self.alerts=Alerts(self); self.smart=SmartService(DATA/'models'); self.updates=UpdateClient(); self.update_future=None; self.update_phase=''; self.update_dialog=None; self.update_events=SimpleQueue(); self.cameras=[Camera(self,c) for c in self.cfg['cameras']]
+        self.installer_started=False
         root=BackgroundWidget(); self.setCentralWidget(root); l=QVBoxLayout(root); l.setContentsMargins(ROOT_HORIZONTAL_MARGIN,18,ROOT_HORIZONTAL_MARGIN,18); l.setSpacing(12)
         h=QHBoxLayout(); brand_icon=QLabel(); brand_icon.setPixmap(icon().pixmap(40,40)); brand_icon.setFixedSize(40,40); h.addWidget(brand_icon,0,Qt.AlignVCenter)
         brand=QVBoxLayout(); brand.setSpacing(1); brand.addWidget(label('MotionPing','heading')); tagline=label('Your cameras. Your rules.'); tagline.setStyleSheet('color:#5ce0b6;font-size:12px;'); brand.addWidget(tagline); h.addLayout(brand); h.addStretch(); self.pausebtn=tool_button('pause','Pause all',self.toggle_pause); h.addWidget(self.pausebtn); self.capturesbtn=tool_button('captures','Open captures',lambda:self.open_captures()); h.addWidget(self.capturesbtn); self.updatebtn=tool_button('update','Check for updates',self.update_check); h.addWidget(self.updatebtn); h.addWidget(tool_button('settings','Settings',lambda:Preferences(self).exec())); l.addLayout(h)
@@ -1314,7 +1315,9 @@ class Window(QMainWindow):
                 self.drain_update_events()
                 self.update_dialog.handoff()
                 if getattr(sys,'frozen',False):
-                    launch_installer(result,DATA/'update.log'); self.quit(); return
+                    launch_installer(result,DATA/'update.log')
+                    self.installer_started=True
+                    self.quit(); return
                 import shutil
                 helper=result/'update_helper.py'; shutil.copy2(BASE/'update_helper.py',helper)
                 exe=Path(sys.executable).with_name('pythonw.exe')
@@ -4374,6 +4377,8 @@ def main():
         player=QMediaPlayer(); audio=QAudioOutput(); player.setAudioOutput(audio)
         Path(sys.argv[sys.argv.index('--self-test')+1]).write_text('OK '+VERSION,encoding='utf8')
         return
+    if '--updated' not in sys.argv and '--installed' not in sys.argv and installer_is_running():
+        return
     app=QApplication(sys.argv); app.setApplicationName('MotionPing'); app.setWindowIcon(icon()); app.setQuitOnLastWindowClosed(False); app.setStyleSheet(STYLE)
     lock=QLockFile(str(DATA/'instance.lock')); lock.setStaleLockTime(0)
     # Installer restarts get a short grace period in case the previous lock is clearing.
@@ -4400,5 +4405,10 @@ def main():
             if win is not None: win.shutdown()
         finally:
             lock.unlock()
+    if win.installer_started:
+        # Setup waits for this process, including Python's interpreter teardown.
+        # Captures have drained and the lock is released. Do not join a stuck AI
+        # or media worker now that the verified installer owns the handoff.
+        os._exit(code)
     sys.exit(code)
 if __name__=='__main__': main()
