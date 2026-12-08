@@ -213,11 +213,20 @@ class CaptureWriter:
     """Bound outstanding disk/encoding jobs, including when disk is slow."""
     def __init__(self):
         self.pool=ThreadPoolExecutor(max_workers=2); self.slots=threading.BoundedSemaphore(8)
+        self.jobs=set()
+        self.jobs_lock=threading.Lock()
     def submit(self,fn,*args):
         if not self.slots.acquire(blocking=False): raise RuntimeError('Capture queue full')
         try: f=self.pool.submit(fn,*args)
         except Exception: self.slots.release(); raise
-        f.add_done_callback(lambda _:self.slots.release()); return f
+        with self.jobs_lock: self.jobs.add(f)
+        def finished(future):
+            with self.jobs_lock: self.jobs.discard(future)
+            self.slots.release()
+        f.add_done_callback(finished)
+        return f
+    def has_pending(self):
+        with self.jobs_lock: return bool(self.jobs)
     def close(self): self.pool.shutdown(wait=True)
 
 class EventCapture:

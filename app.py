@@ -1126,6 +1126,7 @@ class Window(QMainWindow):
         super().__init__(); self.setWindowTitle(f'MotionPing  |  v{VERSION}'); self.setMinimumSize(dashboard_window_min_width(),650); self.resize(*DEFAULT_WINDOW_SIZE); self.setWindowIcon(icon()); self.cfg=load(); self.paused=False; self.quitting=False; self.shutdown_started=False; self.cards=[]; self.pages={}; self.active_page=None; self.started=time.monotonic(); self.last_interaction=self.started; self.fade=None; self.height_animation=None; self.sidebar_target=None
         self.capture_writer=CaptureWriter(); self.alerts=Alerts(self); self.smart=SmartService(DATA/'models'); self.updates=UpdateClient(); self.update_future=None; self.update_phase=''; self.update_dialog=None; self.update_events=SimpleQueue(); self.cameras=[Camera(self,c) for c in self.cfg['cameras']]
         self.installer_started=False
+        self.pending_install=None
         root=BackgroundWidget(); self.setCentralWidget(root); l=QVBoxLayout(root); l.setContentsMargins(ROOT_HORIZONTAL_MARGIN,18,ROOT_HORIZONTAL_MARGIN,18); l.setSpacing(12)
         h=QHBoxLayout(); brand_icon=QLabel(); brand_icon.setPixmap(icon().pixmap(40,40)); brand_icon.setFixedSize(40,40); h.addWidget(brand_icon,0,Qt.AlignVCenter)
         brand=QVBoxLayout(); brand.setSpacing(1); brand.addWidget(label('MotionPing','heading')); tagline=label('Your cameras. Your rules.'); tagline.setStyleSheet('color:#5ce0b6;font-size:12px;'); brand.addWidget(tagline); h.addLayout(brand); h.addStretch(); self.pausebtn=tool_button('pause','Pause all',self.toggle_pause); h.addWidget(self.pausebtn); self.capturesbtn=tool_button('captures','Open captures',lambda:self.open_captures()); h.addWidget(self.capturesbtn); self.updatebtn=tool_button('update','Check for updates',self.update_check); h.addWidget(self.updatebtn); h.addWidget(tool_button('settings','Settings',lambda:Preferences(self).exec())); l.addLayout(h)
@@ -1353,6 +1354,9 @@ class Window(QMainWindow):
             if self.update_dialog is not None: self.update_dialog.receive(event)
     def update_tick(self):
         self.drain_update_events()
+        if self.pending_install is not None:
+            self.install_when_captures_finish()
+            return
         if not self.update_future or not self.update_future.done(): return
         f=self.update_future; self.update_future=None
         try:
@@ -1380,11 +1384,15 @@ class Window(QMainWindow):
                 self.update_future=self.updates.prepare(result,self.update_events.put)
             else:
                 self.drain_update_events()
-                self.update_dialog.handoff()
                 if getattr(sys,'frozen',False):
-                    launch_installer(result,DATA/'update.log')
-                    self.installer_started=True
-                    self.quit(); return
+                    for camera in self.cameras: camera.capture.finish()
+                    self.pending_install=(result,time.monotonic()+30)
+                    self.update_dialog.stage.setText('Finishing captures…')
+                    self.update_dialog.transfer.setText('Waiting for pending recordings and snapshots')
+                    self.update_dialog.add_log('Waiting for captures to finish before launching Windows Setup.')
+                    self.install_when_captures_finish()
+                    return
+                self.update_dialog.handoff()
                 import shutil
                 helper=result/'update_helper.py'; shutil.copy2(BASE/'update_helper.py',helper)
                 exe=Path(sys.executable).with_name('pythonw.exe')
@@ -1395,10 +1403,25 @@ class Window(QMainWindow):
             self.update_controls(False)
             if self.update_phase=='download' and self.update_dialog is not None: self.update_dialog.fail(e)
             else: QMessageBox.warning(self,'Update',str(e))
+    def install_when_captures_finish(self):
+        root,deadline=self.pending_install
+        try:
+            if self.capture_writer.has_pending():
+                if time.monotonic()<deadline: return
+                raise TimeoutError('A capture is still being saved. Wait for it to finish before retrying the update.')
+            self.update_dialog.handoff()
+            launch_installer(root,DATA/'update.log')
+        except Exception as error:
+            self.pending_install=None
+            self.update_controls(False)
+            self.update_dialog.fail(error)
+            return
+        self.installer_started=True
+        self.quit()
     def monitor_tick(self):
         # Keep decoding, detection, recordings, alerts and counters active in the tray.
         # Never gate this timer on window or widget visibility.
-        if self.quitting: return
+        if self.quitting or self.pending_install is not None: return
         now=time.monotonic()
         for c in self.cameras:
             c.tick(now); c.connection_stats.observe(now, bool(c.c['enabled'] and not c.demo and c.stream is not None), bool(c.live and not c.demo))

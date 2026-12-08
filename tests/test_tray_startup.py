@@ -27,19 +27,22 @@ from unittest.mock import patch
 import app
 
 make_window=app.Window
+def launch_installer(*_):
+    assert (app.DATA/'capture-finished').is_file()
+    (app.DATA/'installer-started').touch()
+
 def window_with_pending_update():
     win=make_window()
     started=Event()
     stalled=Event()
-    installer_launched=Event()
+    release_capture=Event()
 
     def infer():
         started.set()
         stalled.wait()
 
     def finish_capture():
-        assert installer_launched.wait(5)
-        time.sleep(.2)
+        assert release_capture.wait(5)
         (app.DATA/'capture-finished').touch()
 
     win.smart.pool.submit(infer)
@@ -52,17 +55,16 @@ def window_with_pending_update():
     win.update_future.set_result(app.DATA)
 
     def handoff():
-        def launch_installer(*_):
-            (app.DATA/'installer-started').touch()
-            installer_launched.set()
-        with patch.object(sys,'frozen',True,create=True), patch.object(app,'launch_installer') as launch:
-            launch.side_effect=launch_installer
+        with patch.object(sys,'frozen',True,create=True):
             win.update_tick()
+        if (app.DATA/'installer-started').exists() or win.shutdown_started:
+            app.QApplication.exit(2)
+        release_capture.set()
 
     app.QTimer.singleShot(0,handoff)
     return win
 
-with patch.object(app,'Window',side_effect=window_with_pending_update), patch.object(app,'installer_is_running',return_value=False):
+with patch.object(app,'Window',side_effect=window_with_pending_update), patch.object(app,'installer_is_running',return_value=False), patch.object(app,'launch_installer',side_effect=launch_installer):
     app.main()
 """
             result=subprocess.run([sys.executable,'-c',script],cwd=app.BASE,
@@ -73,6 +75,16 @@ with patch.object(app,'Window',side_effect=window_with_pending_update), patch.ob
             self.assertTrue((data/'installer-started').is_file())
             self.assertTrue((data/'capture-finished').is_file())
             self.assertFalse((data/'instance.lock').exists())
+
+    def test_stalled_capture_defers_update_without_exiting(self):
+        win=Mock(pending_install=(Path('verified'),10))
+        win.capture_writer.has_pending.return_value=True
+        with patch.object(app.time,'monotonic',return_value=11), patch.object(app,'launch_installer') as launch:
+            app.Window.install_when_captures_finish(win)
+        launch.assert_not_called()
+        win.quit.assert_not_called()
+        self.assertIsNone(win.pending_install)
+        self.assertIsInstance(win.update_dialog.fail.call_args.args[0],TimeoutError)
 
     def test_update_modal_cannot_block_shutdown_and_relaunch(self):
         with tempfile.TemporaryDirectory() as td:
